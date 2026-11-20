@@ -1,0 +1,259 @@
+"""intake 模块测试：抽取内核 + 流水线幂等 + 三级门禁 + HTTP 层。
+
+测试策略：
+- 抽取内核用「真实文本」直接测（不依赖 PDF 生成质量），只有端到端用例走 PDF；
+- 门禁用例刻意制造「顺序错误 / 并发版本冲突 / 生效后重复确认」，因为这些才是真实业务里会出事的地方；
+- 每份 PDF 的「报告编号」都不同：数据库是 session 级共享的，同 sha256 会命中幂等，
+  测试之间就会互相污染（这条坑踩过一次，写在注释里免得后人重犯）；
+- 一律用离线 fake 模型与 SQLite，保证 CI/本机零依赖可跑。
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import func, select
+
+from app.core.errors import ErrorCode
+from app.models.intake import REV_EFFECTIVE, MetricValue
+from app.models.ops import Job
+from app.modules.intake import service
+from app.modules.intake.extractor import extract_from_text
+
+FONT_PATH = "C:/Windows/Fonts/simhei.ttf"
+
+# 典型体检报告文本：故意混入「08 空腹血糖」序号前缀、箭头符号、无单位的 BMI 等真实噪声
+REPORT_TEXT = """康衡合成测试体检中心 健康体检报告
+姓名：林知远    性别：男    年龄：36 岁
+体检日期：2026-09-01    报告编号：SYN-EXAM-20260901-001
+08 空腹血糖(FBG) 7.32 mmol/L 3.9-6.1 偏高
+甘油三酯(TG) 2.15 mmol/L 0.00-1.70 ↑
+总胆固醇(TC) 5.60 mmol/L 0.00-5.20 偏高
+BMI 27.7 18.5-23.9
+丙氨酸氨基转移酶(ALT) 41 U/L 9-50
+血尿酸(UA) 460 μmol/L 208-428 偏高
+医生判断：腹部超声提示肝脏回声密集增强，考虑轻度脂肪肝。
+建议：控制饮食、增加运动，3 个月后复查。
+"""
+
+
+def _render_pdf(text: str) -> bytes:
+    from fpdf import FPDF
+
+    pdf = FPDF(unit="mm", format="A4")
+    pdf.add_page()
+    pdf.add_font("simhei", "", FONT_PATH)
+    for index, line in enumerate(text.strip().splitlines()):
+        pdf.set_font("simhei", size=14 if index == 0 else 10)
+        pdf.cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
+    return bytes(pdf.output())
+
+
+@pytest.fixture()
+def make_report_pdf():
+    """生成互不相同的报告 PDF（靠报告编号制造 sha256 差异）。"""
+    counter = {"n": 0}
+
+    def _make(tag: str = "") -> bytes:
+        counter["n"] += 1
+        marker = f"SYN-{tag or 'case'}-{counter['n']:03d}"
+        return _render_pdf(REPORT_TEXT.replace("SYN-EXAM-20260901-001", marker))
+
+    return _make
+
+
+def _upload(db, org_id: str, data: bytes):
+    report, job, created = service.create_report(
+        db, org_id=org_id, customer_id=None, filename="report.pdf", data=data,
+        report_date=dt.date(2026, 9, 1),
+    )
+    db.commit()
+    return report, job, created
+
+
+def _advance_to_confirmed(db, report_id: str, actor: str = "usr_test") -> dict:
+    """把一份报告推进到「已确认基础信息 + 指标全部采纳」的状态，返回 detail。"""
+    detail = service.get_report_detail(db, report_id)
+    service.confirm_basic(db, report_id, actor_id=actor, patch={"name": "林知远", "gender": "male"})
+    db.commit()
+    service.review_metrics(
+        db, report_id, actor_id=actor,
+        items=[{"metric_code": m["metric_code"], "action": "adopted"}
+               for m in detail["current_revision"]["metrics"]],
+    )
+    db.commit()
+    return service.get_report_detail(db, report_id)
+
+
+# ---------------------------------------------------------------------------
+# 1. 抽取内核
+# ---------------------------------------------------------------------------
+def test_extract_from_text_keeps_source_quote_and_page():
+    draft = extract_from_text([REPORT_TEXT], llm=None)
+
+    codes = {item.metric_code for item in draft.metrics}
+    assert {"fbg", "tg", "bmi"}.issubset(codes), f"关键指标没抽到: {codes}"
+    for item in draft.metrics:
+        # 可溯源是本项目的硬承诺：没有引文与页码的指标不允许出现
+        assert item.source_quote and item.source_quote.strip()
+        assert item.page_no >= 1
+        assert item.confidence > 0
+
+    fbg = next(item for item in draft.metrics if item.metric_code == "fbg")
+    assert fbg.value_num == pytest.approx(7.32)
+    assert fbg.unit == "mmol/L"
+    assert fbg.judgment == "high"
+    assert next(item for item in draft.metrics if item.metric_code == "tg").judgment == "high"
+    assert next(item for item in draft.metrics if item.metric_code == "bmi").value_num == pytest.approx(27.7)
+
+    assert draft.basic.name == "林知远"
+    assert draft.basic.gender == "male"
+    assert draft.basic.report_date == dt.date(2026, 9, 1)
+    # 医生结论只做原文搬运，允许不改写；「医生判断」这类抬头必须能进结论区
+    assert any("脂肪肝" in note for note in draft.doctor_notes), draft.doctor_notes
+
+
+# ---------------------------------------------------------------------------
+# 2. 流水线幂等
+# ---------------------------------------------------------------------------
+def test_upload_is_idempotent_by_file_sha(db, org_id, make_report_pdf):
+    data = make_report_pdf("idem")
+    report, job, created = _upload(db, org_id, data)
+    assert created is True
+    assert job is not None and job.status == "succeeded"
+    assert report.status in {"extracted", "reviewing"}
+
+    again, job2, created2 = _upload(db, org_id, data)
+    assert created2 is False, "同一份文件重复上传必须命中幂等"
+    assert again.id == report.id
+    assert job2 is not None and job2.id == job.id
+    assert db.scalar(select(func.count()).select_from(Job).where(Job.related_id == report.id)) == 1
+
+
+# ---------------------------------------------------------------------------
+# 3. 门禁：顺序 / 生效后状态 / 并发版本
+# ---------------------------------------------------------------------------
+def test_gate_order_is_enforced(db, org_id, make_report_pdf):
+    report, _job, _created = _upload(db, org_id, make_report_pdf("order"))
+
+    with pytest.raises(HTTPException) as excinfo:
+        service.confirm_effective(db, report.id, actor_id="usr_test")
+    db.rollback()
+    assert excinfo.value.status_code == 400
+    assert excinfo.value.detail["code"] == ErrorCode.INVALID_STATE
+
+    # 没确认基础信息就改指标同样被挡住（「保存 ≠ 生效」的另一半）
+    with pytest.raises(HTTPException) as excinfo2:
+        service.review_metrics(db, report.id, actor_id="usr_test",
+                               items=[{"metric_code": "fbg", "action": "adopted"}])
+    db.rollback()
+    assert excinfo2.value.detail["code"] == ErrorCode.INVALID_STATE
+
+
+def test_full_gates_switch_effective_pointer(db, org_id, make_report_pdf):
+    report, _job, _created = _upload(db, org_id, make_report_pdf("full"))
+    detail = _advance_to_confirmed(db, report.id)
+    revision_id = detail["current_revision"]["id"]
+
+    revision = service.confirm_effective(db, report.id, actor_id="usr_test")
+    db.refresh(report)
+
+    assert revision.id == revision_id
+    assert revision.status == REV_EFFECTIVE
+    assert revision.confirmed_by == "usr_test"
+    assert revision.snapshot_json, "生效时必须冻结快照"
+    assert report.effective_revision_id == revision.id
+    assert report.status == "effective"
+
+    pending = db.scalar(
+        select(func.count()).select_from(MetricValue).where(
+            MetricValue.revision_id == revision.id, MetricValue.review_status == "pending"
+        )
+    )
+    assert pending == 0, "生效了但还有指标没人审过"
+
+    # 生效后不允许再走基础信息确认（重复确认会制造第二套「事实」）
+    with pytest.raises(HTTPException) as excinfo:
+        service.confirm_basic(db, report.id, actor_id="usr_test", patch={"name": "别人"})
+    db.rollback()
+    assert excinfo.value.detail["code"] == ErrorCode.INVALID_STATE
+
+
+def test_review_corrected_recomputes_judgment_and_blocks_stale_version(db, org_id, make_report_pdf):
+    report, _job, _created = _upload(db, org_id, make_report_pdf("correct"))
+    detail = service.get_report_detail(db, report.id)
+    fbg = next(m for m in detail["current_revision"]["metrics"] if m["metric_code"] == "fbg")
+
+    service.confirm_basic(db, report.id, actor_id="usr_test", patch={"name": "林知远"})
+    db.commit()
+
+    with pytest.raises(HTTPException) as stale:
+        service.review_metrics(
+            db, report.id, actor_id="usr_test",
+            items=[{"metric_code": "fbg", "action": "corrected", "value_num": 5.1,
+                    "row_version": fbg["row_version"] + 99}],
+        )
+    db.rollback()
+    assert stale.value.status_code == 409
+
+    service.review_metrics(
+        db, report.id, actor_id="usr_test",
+        items=[{"metric_code": "fbg", "action": "corrected", "value_num": 5.1,
+                "row_version": fbg["row_version"]}],
+    )
+    db.commit()
+
+    row = db.scalar(
+        select(MetricValue).where(MetricValue.revision_id == detail["current_revision"]["id"],
+                                  MetricValue.metric_code == "fbg")
+    )
+    assert row.value_num == pytest.approx(5.1)
+    assert row.judgment == "normal"
+    assert row.review_status == "corrected"
+    assert row.reviewed_by == "usr_test"
+
+
+# ---------------------------------------------------------------------------
+# 4. 看板
+# ---------------------------------------------------------------------------
+def test_metrics_summary_reflects_reviews(db, org_id, make_report_pdf):
+    report, _job, _created = _upload(db, org_id, make_report_pdf("summary"))
+    _advance_to_confirmed(db, report.id)
+    summary = service.metrics_summary(db, org_id)
+    assert isinstance(summary, dict) and summary
+    assert str(summary), "看板不能是空结构"
+
+
+# ---------------------------------------------------------------------------
+# 5. HTTP 层（接口与 service 行为必须一致，不能有两条分叉）
+# ---------------------------------------------------------------------------
+def test_http_upload_and_detail(client, make_report_pdf):
+    data = make_report_pdf("http")
+    response = client.post(
+        "/api/v1/intake/reports",
+        files={"file": ("report.pdf", data, "application/pdf")},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["created"] is True
+    assert body["job"]["status"] == "succeeded"
+    assert [stage["name"] for stage in body["job"]["stages"]] == ["parse_pdf", "extract", "validate"]
+
+    detail = client.get(f"/api/v1/intake/reports/{body['report_id']}")
+    assert detail.status_code == 200
+    assert detail.json()["current_revision"]["metrics"]
+
+    again = client.post(
+        "/api/v1/intake/reports",
+        files={"file": ("report.pdf", data, "application/pdf")},
+    )
+    assert again.status_code == 200
+    assert again.json()["created"] is False
+    assert again.json()["report_id"] == body["report_id"]
+
+
+def test_http_metrics_summary(client):
+    response = client.get("/api/v1/intake/metrics/summary")
+    assert response.status_code == 200
+    assert isinstance(response.json(), dict)

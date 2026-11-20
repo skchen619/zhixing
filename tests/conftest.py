@@ -1,0 +1,74 @@
+"""pytest 全局装置：在导入 app 之前把环境变量固定成「SQLite + fake 模型」，保证离线可跑。"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+TEST_DB = ROOT / "var" / "test.db"
+TEST_DB.parent.mkdir(parents=True, exist_ok=True)
+for suffix in ("", "-wal", "-shm"):
+    stale = Path(str(TEST_DB) + suffix)
+    if stale.exists():
+        stale.unlink()
+
+os.environ["DATABASE_URL"] = "sqlite:///./var/test.db"
+os.environ["LLM_PROVIDER"] = "fake"
+os.environ["TASK_MODE"] = "inline"
+os.environ["STORAGE_DIR"] = "./var/test-storage"
+
+import pytest  # noqa: E402
+
+from app.core.db import SessionLocal, engine  # noqa: E402
+from app.models import Base  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _schema():
+    Base.metadata.create_all(engine)
+    from app.core.bootstrap import ensure_demo_identity
+
+    org, _user = ensure_demo_identity()
+    yield org
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+@pytest.fixture()
+def db():
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.rollback()
+        session.close()
+
+
+@pytest.fixture()
+def org(_schema):
+    return _schema
+
+
+@pytest.fixture()
+def org_id(org) -> str:
+    return org.id
+
+
+@pytest.fixture()
+def client():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+@pytest.fixture()
+def llm():
+    from app.llm.registry import get_llm
+
+    return get_llm()

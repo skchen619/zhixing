@@ -1,0 +1,116 @@
+"""intake 接口层（契约见 docs/CONTRACTS.md 第 4 节）。
+
+接口只负责参数解析与身份注入；三级门禁的状态校验全部放在 service 里，
+这样 CLI、Celery 任务、HTTP 接口三条入口的行为完全一致，
+不会出现「接口能过、脚本能绕过」的分叉——医疗流程里这种分叉等于合规漏洞。
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_db, get_demo_user
+from app.models.domain import User
+from app.modules.intake import service
+from app.modules.intake.schemas import (
+    BasicConfirmRequest,
+    MetricReviewRequest,
+    ReportCreateResponse,
+    ReportDetail,
+)
+
+router = APIRouter()
+
+
+@router.post("/reports", response_model=ReportCreateResponse, summary="上传体检报告并触发解析")
+def create_report(
+    file: UploadFile = File(..., description="体检报告 PDF（也接受文本型 PDF）"),
+    customer_id: str | None = Form(default=None, description="复用已有客户；不传则按抽取结果自动建档"),
+    report_date: str | None = Form(default=None, description="体检日期（不传则由抽取结果推断）"),
+    source_system: str = Form(default="upload"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict[str, Any]:
+    data = file.file.read()
+    report, job, created = service.create_report(
+        db,
+        org_id=user.org_id,
+        customer_id=customer_id,
+        filename=file.filename or "report.pdf",
+        data=data,
+        report_date=report_date,
+        source_system=source_system,
+    )
+    # 重新读一次详情，让前端在同一个响应里拿到 job/stage 进度（inline 模式下已经跑完）
+    detail = service.get_report_detail(db, report.id)
+    return {
+        "report_id": report.id,
+        "customer_id": report.customer_id,
+        "job_id": job.id if job is not None else None,
+        "status": report.status,
+        "created": created,
+        "job": detail["job"],
+    }
+
+
+@router.get("/reports/{report_id}", response_model=ReportDetail, summary="报告详情（修订/指标/job 进度）")
+def get_report(
+    report_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict[str, Any]:
+    return service.get_report_detail(db, report_id)
+
+
+@router.post("/reports/{report_id}/confirm-basic", response_model=ReportDetail,
+             summary="门禁1：确认基础信息")
+def confirm_basic(
+    report_id: str,
+    body: BasicConfirmRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict[str, Any]:
+    patch = {
+        key: value
+        for key, value in body.model_dump(exclude_none=True).items()
+        if key in service.ALLOWED_BASIC_PATCH
+    }
+    service.confirm_basic(db, report_id, actor_id=user.id, patch=patch)
+    return service.get_report_detail(db, report_id)
+
+
+@router.put("/reports/{report_id}/metrics", response_model=ReportDetail,
+            summary="门禁2：批量采纳/纠偏指标")
+def review_metrics(
+    report_id: str,
+    body: MetricReviewRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict[str, Any]:
+    service.review_metrics(db, report_id, actor_id=user.id,
+                           items=[item.model_dump() for item in body.items])
+    return service.get_report_detail(db, report_id)
+
+
+@router.post("/reports/{report_id}/confirm-effective", response_model=ReportDetail,
+             summary="门禁3：确认生效（切换 effective 指针并冻结快照）")
+def confirm_effective(
+    report_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict[str, Any]:
+    service.confirm_effective(db, report_id, actor_id=user.id)
+    return service.get_report_detail(db, report_id)
+
+
+@router.get("/metrics/summary", summary="看板：异常分布/采纳率/低置信度待审")
+def metrics_summary(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict[str, Any]:
+    return service.metrics_summary(db, user.org_id)
+
+
+__all__ = ["router"]

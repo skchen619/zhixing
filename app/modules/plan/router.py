@@ -1,0 +1,88 @@
+﻿"""plan 模块路由：生成草稿 / 详情 / 签发（门禁 4）/ 退回。
+
+签发的 actor 取自演示身份（X-User-Email 可切），不是客户端自报的字段——
+审计里的 approved_by 必须来自服务端身份解析，否则「谁签的」不可信。
+"""
+from __future__ import annotations
+
+import datetime as dt
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_db, get_demo_user
+from app.models.domain import User
+from app.modules.plan import generator, policy, service
+
+router = APIRouter()
+
+
+class GenerateIn(BaseModel):
+    revision_id: str = Field(..., min_length=1)
+    start_date: dt.date | None = None
+
+
+class ApproveIn(BaseModel):
+    note: str = ""
+
+
+class RejectIn(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=500)
+
+
+@router.post("/generate", status_code=201, summary="按生效修订生成方案草稿（无依据则拒答）")
+def generate(
+    payload: GenerateIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict:
+    plan = generator.generate_plan(
+        db,
+        org_id=user.org_id,
+        revision_id=payload.revision_id,
+        start_date=payload.start_date,
+    )
+    return service.get_plan(db, plan.id)
+
+
+@router.get("/answerability", summary="回答准入：政策闸门 + 证据闸门（问答/Agent 复用同一判定）")
+def answerability(
+    query: str,
+    guideline_id: list[str] | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict:
+    return policy.answerability(
+        db, org_id=user.org_id, query=query, guideline_ids=guideline_id
+    ).as_dict()
+
+
+@router.get("/{plan_id}", summary="方案详情：claims 引用状态 + 28 天任务")
+def get_plan(plan_id: str, db: Session = Depends(get_db)) -> dict:
+    return service.get_plan(db, plan_id)
+
+
+@router.post("/{plan_id}/approve", summary="门禁 4：人工签发并冻结快照")
+def approve(
+    plan_id: str,
+    payload: ApproveIn | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict:
+    plan = service.approve_plan(
+        db, plan_id, actor_id=user.id, note=(payload.note if payload else "")
+    )
+    return service.get_plan(db, plan.id)
+
+
+@router.post("/{plan_id}/reject", summary="退回：记录原因并作废当前版本")
+def reject(
+    payload: RejectIn,
+    plan_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict:
+    plan = service.reject_plan(db, plan_id, actor_id=user.id, reason=payload.reason)
+    return service.get_plan(db, plan.id)
+

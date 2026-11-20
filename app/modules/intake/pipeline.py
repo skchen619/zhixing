@@ -1,0 +1,251 @@
+"""报告解析流水线：parse_pdf → extract → validate，全部走 job/stage 骨架。
+
+为什么拆三段而不是一个大函数：
+- 每段产物落 checkpoint（页数/原始文本 key/修订 id），断点续跑时不必重复解 PDF、重复调模型；
+- 失败定位到阶段：PDF 坏了是 parse_pdf，模型/规则抽不出东西是 extract/validate，
+  运维看 job_stage.error_code 就知道该找谁；
+- 与 kb/plan 的流水线复用同一套 get_or_create_job / ensure_stages / run_stages，约定统一。
+
+幂等键在 service 建 job 时给（report:<sha256>），所以重复上传不会重复解析。
+"""
+from __future__ import annotations
+
+import json
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.errors import AppError, ErrorCode
+from app.core.jobs import ensure_stages, run_stages
+from app.core.storage import get_storage
+from app.models.domain import Customer
+from app.models.intake import (
+    REPORT_EXTRACTED,
+    REPORT_FAILED,
+    REPORT_PARSING,
+    REV_DRAFT,
+    DoctorNote,
+    ExamReport,
+    ExamRevision,
+    MetricValue,
+)
+from app.models.ops import Job, JobStage
+from app.modules.intake import rules
+from app.modules.intake.extractor import extract_from_text, load_spec_map
+from app.modules.intake.pdf import extract_pages
+
+STAGE_NAMES = ["parse_pdf", "extract", "validate"]
+
+# 抽取结果至少要覆盖这么多项才算「解析成功」；否则转人工。
+# 5 是演示口径下的经验值：一份常规体检报告至少含血常规/血脂/血糖中的 5 项，
+# 少于 5 项基本说明 PDF 排版或文本层有问题，继续自动生成方案的风险大于收益。
+MIN_METRICS = 5
+# 低于该置信度的指标会被计入「待人工核对」统计（review_status 本来就都是 pending）
+LOW_CONFIDENCE = 0.6
+
+# 自动创建的客户占位标记：只有占位客户才允许用抽取结果回填姓名/性别/生日
+AUTO_CUSTOMER_NOTE = "auto:from_report"
+
+
+def parse_report_job(db: Session, job: Job) -> None:
+    """执行解析任务的三个阶段；任何阶段异常都会把 job/report 落成 failed 后继续抛出。"""
+    report = db.get(ExamReport, job.related_id) if job.related_id else None
+    if report is None:
+        raise AppError(ErrorCode.NOT_FOUND, "解析任务关联的报告不存在", 404)
+
+    ensure_stages(db, job, STAGE_NAMES)
+    db.commit()
+
+    def handle_parse_pdf(job: Job, stage: JobStage) -> dict:
+        report.status = REPORT_PARSING
+        storage = get_storage()
+        data = storage.read_bytes(report.file_key)
+        pages = extract_pages(data)
+        # 原始文本落存储而不是塞 checkpoint：checkpoint 会被接口读出来展示，塞全文太大
+        raw_key = storage.save_bytes(
+            json.dumps(
+                {"pages": [{"page_no": p.page_no, "text": p.text} for p in pages]},
+                ensure_ascii=False,
+            ).encode("utf-8"),
+            prefix="rawtext",
+            filename=f"{report.id}.json",
+        )
+        report.page_count = len(pages)
+        report.raw_text_key = raw_key
+        return {"pages": len(pages), "raw_text_key": raw_key}
+
+    def handle_extract(job: Job, stage: JobStage) -> dict:
+        # 断点续跑：读上一步 parse_pdf 的 checkpoint，而不是重新解一遍 PDF
+        parse_stage = db.scalar(
+            select(JobStage).where(JobStage.job_id == job.id, JobStage.name == "parse_pdf")
+        )
+        pages = _load_pages(report, parse_stage)
+        draft = extract_from_text(pages, db=db, org_id=job.org_id, related_id=report.id)
+        _drop_previous_attempt(db, report, job)
+
+        specs = load_spec_map(db)
+        revision = ExamRevision(
+            report_id=report.id,
+            rev_no=_next_rev_no(db, report),
+            status=REV_DRAFT,
+            created_by="ai:extractor",
+            extractor_version="rule-v1+llm-fallback" if draft.llm_used else "rule-v1",
+            note=f"job:{job.id}",  # 重跑同一 job 时据此清理上一次的半成品
+        )
+        db.add(revision)
+        db.flush()
+
+        low_confidence = 0
+        for item in draft.metrics:
+            spec = specs.get(item.metric_code, {})
+            ref_low = item.ref_low if item.ref_low is not None else spec.get("ref_low")
+            ref_high = item.ref_high if item.ref_high is not None else spec.get("ref_high")
+            db.add(
+                MetricValue(
+                    revision_id=revision.id,
+                    metric_code=item.metric_code,
+                    name_cn=item.name_cn or str(spec.get("name_cn") or ""),
+                    value_num=item.value_num,
+                    unit=item.unit or str(spec.get("unit") or ""),
+                    ref_low=ref_low,
+                    ref_high=ref_high,
+                    judgment=rules.judge(item.value_num, ref_low, ref_high),
+                    source_quote=item.source_quote,
+                    page_no=item.page_no,
+                    confidence=item.confidence,
+                    # AI 产出只能是 pending，人工门禁才允许改成 adopted/corrected
+                    review_status="pending",
+                    row_version=1,
+                )
+            )
+            if item.confidence < LOW_CONFIDENCE:
+                low_confidence += 1
+
+        for text in draft.doctor_notes:
+            db.add(DoctorNote(revision_id=revision.id, text=text, page_no=None, confirmed=False))
+
+        _sync_customer_from_draft(db, report, draft)
+        report.status = REPORT_EXTRACTED
+        return {
+            "revision_id": revision.id,
+            "metric_count": len(draft.metrics),
+            "low_confidence": low_confidence,
+            "llm_used": draft.llm_used,
+            "trace_error": draft.trace_error,
+            "metric_codes": [item.metric_code for item in draft.metrics],
+        }
+
+    def handle_validate(job: Job, stage: JobStage) -> dict:
+        # 上一步的产物在 extract 阶段的 checkpoint 里（每个阶段有自己的 checkpoint 行）
+        extract_stage = db.scalar(
+            select(JobStage).where(JobStage.job_id == job.id, JobStage.name == "extract")
+        )
+        checkpoint = (extract_stage.checkpoint_json or {}) if extract_stage else {}
+        revision_id = checkpoint.get("revision_id")
+        if not revision_id:
+            raise AppError(ErrorCode.EXTRACTION_FAILED, "缺少抽取阶段产物（revision_id），无法校验")
+        revision = db.get(ExamRevision, revision_id)
+        if revision is None:
+            raise AppError(ErrorCode.EXTRACTION_FAILED, "抽取阶段产物已丢失，请重跑解析")
+        metrics = list(revision.metrics)
+        if len(metrics) < MIN_METRICS:
+            # 真实业务里这就是「解析失败转人工」的信号，而不是硬着头皮出方案
+            raise AppError(
+                ErrorCode.EXTRACTION_FAILED,
+                f"仅抽取到 {len(metrics)} 项指标（少于 {MIN_METRICS} 项），已转人工处理",
+                422,
+            )
+        spec_map = load_spec_map(db)
+        present = {metric.metric_code for metric in metrics}
+        low_codes = [m.metric_code for m in metrics if m.confidence < LOW_CONFIDENCE]
+        return {
+            "metric_count": len(metrics),
+            "low_confidence": len(low_codes),
+            "low_confidence_codes": low_codes,
+            "missing_codes": [code for code in spec_map if code not in present],
+            "review_pending": sum(1 for m in metrics if m.review_status == "pending"),
+        }
+
+    try:
+        run_stages(
+            db,
+            job,
+            {
+                "parse_pdf": handle_parse_pdf,
+                "extract": handle_extract,
+                "validate": handle_validate,
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 - 失败要落到报告上，方便前台直接看到原因
+        try:
+            report.status = REPORT_FAILED
+            report.error_code = getattr(exc, "code", ErrorCode.JOB_FAILED)
+            db.commit()
+        except Exception:  # pragma: no cover - 会话已坏时至少不影响异常向上抛
+            db.rollback()
+        raise
+
+
+def _load_pages(report: ExamReport, parse_stage: JobStage | None) -> list[str]:
+    """优先用 parse_pdf 阶段的 checkpoint（断点续跑），否则回落报告上的 raw_text_key。"""
+    key = ((parse_stage.checkpoint_json or {}).get("raw_text_key") if parse_stage else None) \
+        or report.raw_text_key
+    if not key:
+        raise AppError(ErrorCode.EXTRACTION_FAILED, "找不到解析后的原始文本，请重跑解析")
+    raw = json.loads(get_storage().read_bytes(key).decode("utf-8"))
+    pages = sorted(raw.get("pages", []), key=lambda page: page["page_no"])
+    return [page["text"] for page in pages]
+
+
+def _previous_attempt_revisions(db: Session, report: ExamReport, job: Job) -> list[ExamRevision]:
+    marker = f"job:{job.id}"
+    return list(
+        db.scalars(
+            select(ExamRevision).where(
+                ExamRevision.report_id == report.id,
+                ExamRevision.note == marker,
+            )
+        ).all()
+    )
+
+
+def _drop_previous_attempt(db: Session, report: ExamReport, job: Job) -> None:
+    """同一 job 重跑 extract 时清掉上一次的半成品，避免 (report, rev_no) 唯一约束冲突。"""
+    for revision in _previous_attempt_revisions(db, report, job):
+        if revision.status != REV_DRAFT:
+            continue
+        db.delete(revision)
+    db.flush()
+
+
+def _next_rev_no(db: Session, report: ExamReport) -> int:
+    current = db.scalar(
+        select(func.max(ExamRevision.rev_no)).where(ExamRevision.report_id == report.id)
+    )
+    return int(current or 0) + 1
+
+
+def _sync_customer_from_draft(db: Session, report: ExamReport, draft) -> None:
+    """自动创建的占位客户才用抽取结果回填；人工指定/已确认的客户信息绝不被 AI 覆盖。"""
+    customer = db.get(Customer, report.customer_id)
+    if customer is None or customer.note != AUTO_CUSTOMER_NOTE:
+        if report.report_date is None and draft.basic.report_date is not None:
+            report.report_date = draft.basic.report_date
+        return
+    if draft.basic.name:
+        customer.name = draft.basic.name
+    if draft.basic.gender != "unknown":
+        customer.gender = draft.basic.gender
+    if draft.basic.birth_date is not None:
+        customer.birth_date = draft.basic.birth_date
+    if report.report_date is None and draft.basic.report_date is not None:
+        report.report_date = draft.basic.report_date
+
+
+__all__ = [
+    "STAGE_NAMES",
+    "MIN_METRICS",
+    "LOW_CONFIDENCE",
+    "AUTO_CUSTOMER_NOTE",
+    "parse_report_job",
+]

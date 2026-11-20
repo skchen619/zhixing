@@ -1,0 +1,649 @@
+"""intake 业务服务：报告落库、三级人工门禁、看板统计。
+
+三条不变量（面试时一句话就能讲清这个项目的核心卖点）：
+1. **AI 与自动化写入的记录只能是 draft / pending**——包括规则抽取的结果；
+2. **状态只能单向推进**：uploaded → extracted → reviewing → effective，
+   门禁顺序由服务层校验（不靠前端），接口、脚本、定时任务共用同一套规则；
+3. **每次不可逆动作都写 audit_log**（谁、何时、改前、改后），这是「引用可溯源」的另一半。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.audit import log_audit
+from app.core.config import settings
+from app.core.errors import AppError, ErrorCode
+from app.core.jobs import get_or_create_job
+from app.core.storage import get_storage
+from app.models.base import utcnow
+from app.models.domain import Customer
+from app.models.intake import (
+    REPORT_EFFECTIVE,
+    REPORT_FAILED,
+    REPORT_REVIEWING,
+    REPORT_UPLOADED,
+    REV_CONFIRMED,
+    REV_DRAFT,
+    REV_EFFECTIVE,
+    REV_SUPERSEDED,
+    ExamReport,
+    ExamRevision,
+    MetricValue,
+)
+from app.models.ops import Job, JobStage
+from app.modules.intake import rules
+from app.modules.intake.extractor import load_spec_map
+from app.modules.intake.pipeline import AUTO_CUSTOMER_NOTE, parse_report_job
+
+# 门禁1允许人工修的基础信息字段（白名单，防止顺手改掉 org/customer 之类）
+ALLOWED_BASIC_PATCH = frozenset({"name", "gender", "birth_date", "report_date", "phone_masked"})
+GENDER_VALUES = frozenset({"male", "female", "unknown"})
+JOB_DONE_STATUSES = frozenset({"succeeded", "skipped"})
+
+
+# ---------------------------------------------------------------------------
+# 写：上传 + 解析
+# ---------------------------------------------------------------------------
+def create_report(
+    db: Session,
+    *,
+    org_id: str,
+    customer_id: str | None,
+    filename: str,
+    data: bytes,
+    report_date: dt.date | str | None = None,
+    source_system: str = "upload",
+) -> tuple[ExamReport, Job, bool]:
+    """上传报告 → 幂等建单 → 建解析 job（inline 模式同步跑完三段流水线）。
+
+    幂等键用文件 sha256：同一份文件重复上传返回旧报告 + 旧 job（created=False），
+    不会重复计模型费，也不会产生两份互相矛盾的修订。
+    """
+    if not data or not data.strip():
+        raise AppError(ErrorCode.VALIDATION_FAILED, "上传文件内容为空")
+    sha256 = hashlib.sha256(data).hexdigest()
+    idempotency_key = f"report:{sha256}"
+
+    existing = _find_report_by_sha(db, org_id, sha256)
+    if existing is not None:
+        job = db.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
+        return existing, job if job is not None else _find_job(db, existing), False
+
+    storage = get_storage()
+    file_key = storage.save_bytes(data, prefix="reports", filename=filename or "report.pdf")
+
+    customer = _resolve_customer(db, org_id=org_id, customer_id=customer_id,
+                                 sha256=sha256, source_system=source_system)
+    report = ExamReport(
+        org_id=org_id,
+        customer_id=customer.id,
+        status=REPORT_UPLOADED,
+        file_key=file_key,
+        file_sha256=sha256,
+        report_date=_coerce_date(report_date),
+        source_system=source_system,
+        received_at=utcnow(),
+    )
+    db.add(report)
+    db.flush()
+
+    job, _job_created = get_or_create_job(
+        db,
+        org_id=org_id,
+        kind="report_parse",
+        idempotency_key=idempotency_key,
+        payload={"filename": filename or "report.pdf", "sha256": sha256},
+        related_type="exam_report",
+        related_id=report.id,
+    )
+
+    try:
+        db.commit()
+    except IntegrityError:
+        # 并发重复上传：唯一约束兜底，回滚后按幂等语义返回已有报告
+        db.rollback()
+        existing = _find_report_by_sha(db, org_id, sha256)
+        if existing is None:  # pragma: no cover - 唯一约束冲突必有对应报告
+            raise
+        return existing, _find_job(db, existing), False
+
+    if settings.task_mode == "inline":
+        # 骨架期同步执行（零依赖、演示即所得）；task_mode=celery 时真实实现只投递消息，
+        # 这里不 import celery，避免没装依赖的环境直接崩。
+        parse_report_job(db, job)
+    return report, job, True
+
+
+def _find_report_by_sha(db: Session, org_id: str, sha256: str) -> ExamReport | None:
+    return db.scalar(
+        select(ExamReport).where(ExamReport.org_id == org_id, ExamReport.file_sha256 == sha256)
+    )
+
+
+def _find_job(db: Session, report: ExamReport) -> Job | None:
+    return db.scalar(
+        select(Job)
+        .where(Job.related_type == "exam_report", Job.related_id == report.id)
+        .order_by(Job.created_at.desc())
+        .limit(1)
+    )
+
+
+def _resolve_customer(db: Session, *, org_id: str, customer_id: str | None,
+                      sha256: str, source_system: str) -> Customer:
+    """指定了 customer_id 就复用；否则先建占位客户，等 extract 阶段用抽取结果回填。
+
+    为什么先占位：ExamReport.customer_id 是 NOT NULL 外键，而抽取结果要等 PDF 解析后才有，
+    顺序上不可能「先抽完再建单」；占位 + 标记（note=AUTO_CUSTOMER_NOTE）保证只有自动创建的
+    客户才会被 AI 回填，人工指定/已确认的客户信息绝不会被覆盖。
+    """
+    if customer_id:
+        customer = db.get(Customer, customer_id)
+        if customer is None or customer.org_id != org_id:
+            raise AppError(ErrorCode.NOT_FOUND, "客户不存在或不属于当前机构", 404)
+        return customer
+    customer = Customer(
+        org_id=org_id,
+        name=f"待确认客户-{sha256[:6]}",
+        gender="unknown",
+        source_system=source_system,
+        note=AUTO_CUSTOMER_NOTE,
+    )
+    db.add(customer)
+    db.flush()
+    return customer
+
+
+# ---------------------------------------------------------------------------
+# 读：报告详情（含修订、指标、job/stage 进度）
+# ---------------------------------------------------------------------------
+def get_report_detail(db: Session, report_id: str) -> dict[str, Any]:
+    report = _get_report(db, report_id)
+    customer = db.get(Customer, report.customer_id)
+    revisions = list(
+        db.scalars(
+            select(ExamRevision)
+            .where(ExamRevision.report_id == report.id)
+            .order_by(ExamRevision.rev_no)
+        ).all()
+    )
+    current = revisions[-1] if revisions else None
+    job = _find_job(db, report)
+    return {
+        "report": _report_info(report, customer),
+        "revisions": [_revision_info(rev, report.effective_revision_id) for rev in revisions],
+        "current_revision": (
+            _revision_detail(current, report, customer) if current is not None else None
+        ),
+        "job": _job_progress(job) if job is not None else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 门禁1：确认基础信息
+# ---------------------------------------------------------------------------
+def confirm_basic(db: Session, report_id: str, *, actor_id: str, patch: dict[str, Any] | None) -> ExamRevision:
+    """门禁1。只允许 draft 修订进入；确认后修订变 confirmed，报告进入 reviewing。"""
+    report = _get_report(db, report_id)
+    revision = _latest_revision(db, report)
+    if revision is None:
+        raise AppError(ErrorCode.INVALID_STATE, "报告还没有解析结果，无法确认基础信息")
+    if revision.status != REV_DRAFT:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            f"修订 r{revision.rev_no} 当前状态为 {revision.status}，只有 draft 修订可以确认基础信息",
+        )
+    patch = dict(patch or {})
+    unknown = sorted(set(patch) - ALLOWED_BASIC_PATCH)
+    if unknown:
+        raise AppError(ErrorCode.VALIDATION_FAILED, f"不支持修改的字段: {unknown}")
+
+    before, after = _apply_basic_patch(db, report, patch)
+    revision.status = REV_CONFIRMED
+    revision.confirmed_by = actor_id
+    revision.confirmed_at = utcnow()
+    report.status = REPORT_REVIEWING
+    log_audit(
+        db,
+        org_id=report.org_id,
+        actor_id=actor_id,
+        action="intake.confirm_basic",
+        object_type="exam_revision",
+        object_id=revision.id,
+        before={"revision_status": REV_DRAFT, **before},
+        after={"revision_status": REV_CONFIRMED, **after},
+    )
+    db.commit()
+    return revision
+
+
+def _apply_basic_patch(db: Session, report: ExamReport, patch: dict[str, Any]) -> tuple[dict, dict]:
+    customer = db.get(Customer, report.customer_id)
+    if customer is None:  # pragma: no cover - 外键保证存在
+        raise AppError(ErrorCode.NOT_FOUND, "客户档案不存在", 404)
+    before = {
+        "basic": {"name": customer.name, "gender": customer.gender,
+                  "birth_date": _iso(customer.birth_date), "phone_masked": customer.phone_masked},
+        "report_date": _iso(report.report_date),
+    }
+    if "name" in patch:
+        name = str(patch["name"] or "").strip()
+        if not name or len(name) > 60:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "姓名不能为空且不能超过 60 字")
+        customer.name = name
+    if "gender" in patch:
+        gender = str(patch["gender"])
+        if gender not in GENDER_VALUES:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "性别只能是 male/female/unknown")
+        customer.gender = gender
+    if "birth_date" in patch:
+        customer.birth_date = _coerce_date(patch["birth_date"])
+    if "phone_masked" in patch:
+        customer.phone_masked = str(patch["phone_masked"])[:30]
+    if "report_date" in patch:
+        report.report_date = _coerce_date(patch["report_date"])
+    after = {
+        "basic": {"name": customer.name, "gender": customer.gender,
+                  "birth_date": _iso(customer.birth_date), "phone_masked": customer.phone_masked},
+        "report_date": _iso(report.report_date),
+    }
+    return before, after
+
+
+# ---------------------------------------------------------------------------
+# 门禁2：批量采纳 / 纠偏
+# ---------------------------------------------------------------------------
+def review_metrics(db: Session, report_id: str, *, actor_id: str,
+                   items: list[dict[str, Any]]) -> ExamRevision:
+    """门禁2。逐项 adopted/corrected；人工改过的值以人工为准并重算 judgment。
+
+    乐观锁：客户端带回 row_version，与库里不一致直接 409——宁可让前端刷新，
+    也不能让两个人静默覆盖对方的修改（医疗数据上这是事故级问题）。
+    """
+    report = _get_report(db, report_id)
+    revision = _latest_revision(db, report)
+    if revision is None:
+        raise AppError(ErrorCode.INVALID_STATE, "报告还没有解析结果，无法核对指标")
+    if revision.status != REV_CONFIRMED:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            "请先完成「确认基础信息」门禁，再核对指标",
+        )
+    if not items:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "items 不能为空")
+
+    specs = load_spec_map(db)
+    metrics = {metric.metric_code: metric for metric in revision.metrics}
+    for item in items:
+        code = str(item.get("metric_code") or "")
+        action = str(item.get("action") or "")
+        metric = metrics.get(code)
+        if metric is None:
+            raise AppError(ErrorCode.VALIDATION_FAILED, f"指标 {code} 不在当前修订里")
+        submitted = item.get("row_version")
+        if submitted is not None and int(submitted) != metric.row_version:
+            raise AppError(
+                ErrorCode.CONFLICT,
+                f"指标 {code} 已被他人修改（当前版本 {metric.row_version}，提交版本 {submitted}），请刷新后重试",
+                409,
+            )
+        before = {"review_status": metric.review_status, "value_num": metric.value_num,
+                  "judgment": metric.judgment, "row_version": metric.row_version}
+        if action == "adopted":
+            metric.review_status = "adopted"
+        elif action == "corrected":
+            value = item.get("value_num")
+            if value is None:
+                raise AppError(ErrorCode.VALIDATION_FAILED, f"修正指标 {code} 必须提供 value_num")
+            spec = specs.get(code, {})
+            ref_low = metric.ref_low if metric.ref_low is not None else spec.get("ref_low")
+            ref_high = metric.ref_high if metric.ref_high is not None else spec.get("ref_high")
+            metric.value_num = float(value)
+            metric.ref_low = ref_low
+            metric.ref_high = ref_high
+            metric.judgment = rules.judge(float(value), ref_low, ref_high)
+            metric.review_status = "corrected"
+            # 刻意不改 metric.confidence：那是 AI 的原始置信度，留作质量追溯；
+            # 人工修正后「以人工为准」，confidence 不参与任何决策。
+        else:
+            raise AppError(ErrorCode.VALIDATION_FAILED, f"不支持的 action: {action}")
+
+        metric.reviewed_by = actor_id
+        metric.row_version += 1
+        log_audit(
+            db,
+            org_id=report.org_id,
+            actor_id=actor_id,
+            action=f"intake.metric_{action}",
+            object_type="metric_value",
+            object_id=metric.id,
+            before=before,
+            after={"review_status": metric.review_status, "value_num": metric.value_num,
+                   "judgment": metric.judgment, "row_version": metric.row_version},
+        )
+
+    report.status = REPORT_REVIEWING
+    db.commit()
+    return revision
+
+
+# ---------------------------------------------------------------------------
+# 门禁3：确认生效（切换 effective 指针）
+# ---------------------------------------------------------------------------
+def confirm_effective(db: Session, report_id: str, *, actor_id: str) -> ExamRevision:
+    """门禁3。全部指标核对完才能生效；旧生效修订置 superseded，并冻结 snapshot_json。
+
+    为什么冻结快照：下游干预方案、审计回放、甚至纠纷复盘都需要知道「当时看到的是哪一版」，
+    不能因为后续改指标就悄悄改变已签发内容的含义。
+    """
+    report = _get_report(db, report_id)
+    revision = _latest_revision(db, report)
+    if revision is None:
+        raise AppError(ErrorCode.INVALID_STATE, "报告还没有解析结果，无法确认生效")
+    if revision.status != REV_CONFIRMED:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            f"修订 r{revision.rev_no} 当前状态为 {revision.status}，请先完成基础信息确认与指标核对",
+        )
+    pending = [metric.metric_code for metric in revision.metrics if metric.review_status == "pending"]
+    if pending:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            f"还有 {len(pending)} 项指标未核对（如 {', '.join(pending[:5])}），不能确认生效",
+        )
+
+    old_revision_id = report.effective_revision_id
+    old_revision = db.get(ExamRevision, old_revision_id) if old_revision_id else None
+    if old_revision is not None and old_revision.id != revision.id:
+        old_revision.status = REV_SUPERSEDED
+
+    revision.status = REV_EFFECTIVE
+    revision.snapshot_json = _build_snapshot(db, report, revision)
+    report.effective_revision_id = revision.id
+    report.status = REPORT_EFFECTIVE
+    log_audit(
+        db,
+        org_id=report.org_id,
+        actor_id=actor_id,
+        action="intake.confirm_effective",
+        object_type="exam_revision",
+        object_id=revision.id,
+        before={"effective_revision_id": old_revision_id,
+                "old_revision_status": old_revision.status if old_revision else None},
+        after={"effective_revision_id": revision.id, "revision_status": REV_EFFECTIVE,
+               "rev_no": revision.rev_no, "snapshot_frozen": True},
+    )
+    db.commit()
+    return revision
+
+
+# ---------------------------------------------------------------------------
+# 看板
+# ---------------------------------------------------------------------------
+def metrics_summary(db: Session, org_id: str) -> dict[str, Any]:
+    """指标异常分布 / 采纳率 / 低置信度待审数。骨架期在 Python 里聚合（数据量小、可读性高）。"""
+    reports = list(db.scalars(select(ExamReport).where(ExamReport.org_id == org_id)).all())
+    report_ids = [report.id for report in reports]
+    revisions = (
+        list(db.scalars(select(ExamRevision).where(ExamRevision.report_id.in_(report_ids))).all())
+        if report_ids else []
+    )
+    revision_ids = [revision.id for revision in revisions]
+    metrics = (
+        list(db.scalars(select(MetricValue).where(MetricValue.revision_id.in_(revision_ids))).all())
+        if revision_ids else []
+    )
+
+    judgment_counts = {"normal": 0, "high": 0, "low": 0, "unknown": 0}
+    review_counts = {"pending": 0, "adopted": 0, "corrected": 0}
+    low_confidence_pending = 0
+    abnormal_counter: dict[str, dict[str, Any]] = {}
+    for metric in metrics:
+        judgment_counts[metric.judgment] = judgment_counts.get(metric.judgment, 0) + 1
+        review_counts[metric.review_status] = review_counts.get(metric.review_status, 0) + 1
+        if metric.review_status == "pending" and metric.confidence < 0.6:
+            low_confidence_pending += 1
+        if metric.judgment in ("high", "low"):
+            bucket = abnormal_counter.setdefault(
+                metric.metric_code,
+                {"metric_code": metric.metric_code, "name_cn": metric.name_cn, "count": 0},
+            )
+            bucket["count"] += 1
+
+    reviewed = review_counts["adopted"] + review_counts["corrected"]
+    total = len(metrics)
+    revision_status_counts: dict[str, int] = {}
+    for revision in revisions:
+        revision_status_counts[revision.status] = revision_status_counts.get(revision.status, 0) + 1
+
+    return {
+        "reports": {
+            "total": len(reports),
+            "effective": sum(1 for report in reports if report.status == REPORT_EFFECTIVE),
+            "reviewing": sum(1 for report in reports if report.status == REPORT_REVIEWING),
+            "failed": sum(1 for report in reports if report.status == REPORT_FAILED),
+        },
+        "revisions": {"total": len(revisions), "by_status": revision_status_counts},
+        "metrics": {
+            "total": total,
+            "pending_review": review_counts["pending"],
+            "adopted": review_counts["adopted"],
+            "corrected": review_counts["corrected"],
+            "adoption_rate": round(reviewed / total, 4) if total else 0.0,
+            "low_confidence_pending": low_confidence_pending,
+        },
+        "judgment": judgment_counts,
+        "top_abnormal": sorted(abnormal_counter.values(), key=lambda row: row["count"], reverse=True)[:5],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 内部工具
+# ---------------------------------------------------------------------------
+def _get_report(db: Session, report_id: str) -> ExamReport:
+    report = db.get(ExamReport, report_id)
+    if report is None:
+        raise AppError(ErrorCode.NOT_FOUND, f"报告不存在: {report_id}", 404)
+    return report
+
+
+def _latest_revision(db: Session, report: ExamReport) -> ExamRevision | None:
+    return db.scalar(
+        select(ExamRevision)
+        .where(ExamRevision.report_id == report.id)
+        .order_by(ExamRevision.rev_no.desc())
+        .limit(1)
+    )
+
+
+def _coerce_date(value: dt.date | dt.datetime | str | None) -> dt.date | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    parsed = rules.parse_date(str(value))
+    if parsed is None:
+        raise AppError(ErrorCode.VALIDATION_FAILED, f"日期格式无法识别: {value}")
+    return parsed
+
+
+def _iso(value: dt.date | dt.datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _report_info(report: ExamReport, customer: Customer | None) -> dict[str, Any]:
+    return {
+        "id": report.id,
+        "customer_id": report.customer_id,
+        "customer_name": customer.name if customer is not None else "",
+        "status": report.status,
+        "report_date": report.report_date,
+        "source_system": report.source_system,
+        "file_sha256": report.file_sha256,
+        "page_count": report.page_count,
+        "effective_revision_id": report.effective_revision_id,
+        "error_code": report.error_code,
+        "received_at": report.received_at,
+    }
+
+
+def _revision_info(revision: ExamRevision, effective_revision_id: str | None) -> dict[str, Any]:
+    return {
+        "id": revision.id,
+        "rev_no": revision.rev_no,
+        "status": revision.status,
+        "created_by": revision.created_by,
+        "confirmed_by": revision.confirmed_by,
+        "confirmed_at": revision.confirmed_at,
+        "extractor_version": revision.extractor_version,
+        "metric_count": len(revision.metrics),
+        "is_effective": revision.id == effective_revision_id,
+    }
+
+
+def _revision_detail(revision: ExamRevision, report: ExamReport,
+                     customer: Customer | None) -> dict[str, Any]:
+    confirmed = revision.status in (REV_CONFIRMED, REV_EFFECTIVE)
+    basic_found = 0
+    if customer is not None:
+        basic_found += 1 if customer.name and not customer.name.startswith("待确认客户") else 0
+        basic_found += 1 if customer.gender != "unknown" else 0
+        basic_found += 1 if customer.birth_date is not None else 0
+    basic_found += 1 if report.report_date is not None else 0
+    return {
+        **_revision_info(revision, report.effective_revision_id),
+        "basic": {
+            "name": customer.name if customer is not None else None,
+            "gender": customer.gender if customer is not None else "unknown",
+            "birth_date": customer.birth_date if customer is not None else None,
+            "report_date": report.report_date,
+            "phone_masked": customer.phone_masked if customer is not None else None,
+            # 人工确认过的基础信息按 1.0 计；draft 阶段按识别到的字段比例给分
+            "confidence": 1.0 if confirmed else round(basic_found / 4, 2),
+        },
+        "metrics": [
+            {
+                "metric_code": metric.metric_code,
+                "name_cn": metric.name_cn,
+                "value_num": metric.value_num,
+                "unit": metric.unit,
+                "ref_low": metric.ref_low,
+                "ref_high": metric.ref_high,
+                "judgment": metric.judgment,
+                "review_status": metric.review_status,
+                "confidence": metric.confidence,
+                "source_quote": metric.source_quote,
+                "page_no": metric.page_no,
+                "row_version": metric.row_version,
+                "reviewed_by": metric.reviewed_by,
+            }
+            for metric in revision.metrics
+        ],
+        "doctor_notes": [
+            {"text": note.text, "page_no": note.page_no, "confirmed": note.confirmed}
+            for note in revision.doctor_notes
+        ],
+    }
+
+
+def _job_progress(job: Job) -> dict[str, Any]:
+    stages = _stage_list(job)
+    done = sum(1 for stage in stages if stage.status in JOB_DONE_STATUSES)
+    return {
+        "id": job.id,
+        "kind": job.kind,
+        "status": job.status,
+        "error_code": job.error_code,
+        "progress": round(done / len(stages), 4) if stages else 0.0,
+        "stages": [
+            {
+                "name": stage.name,
+                "seq": stage.seq,
+                "status": stage.status,
+                "attempts": stage.attempts,
+                "error_code": stage.error_code,
+                "checkpoint": stage.checkpoint_json or {},
+            }
+            for stage in stages
+        ],
+    }
+
+
+def _stage_list(job: Job) -> list[JobStage]:
+    """job.stages 关系已按 seq 排序；单独抽出来便于测试替换。"""
+    return list(job.stages)
+
+
+def _build_snapshot(db: Session, report: ExamReport, revision: ExamRevision) -> dict[str, Any]:
+    customer = db.get(Customer, report.customer_id)
+    specs = load_spec_map(db)
+    by_code = {metric.metric_code: metric for metric in revision.metrics}
+    metric_rows: list[dict[str, Any]] = []
+    for code, spec in specs.items():
+        metric = by_code.get(code)
+        if metric is None:
+            # 字典里有但本次报告没抽到：显式记 missing，而不是让下游以为「正常」
+            metric_rows.append({
+                "metric_code": code,
+                "name_cn": spec.get("name_cn", ""),
+                "value_num": None,
+                "unit": spec.get("unit", ""),
+                "ref_low": spec.get("ref_low"),
+                "ref_high": spec.get("ref_high"),
+                "judgment": "missing",
+                "review_status": "missing",
+                "confidence": 0.0,
+            })
+            continue
+        metric_rows.append({
+            "metric_code": metric.metric_code,
+            "name_cn": metric.name_cn,
+            "value_num": metric.value_num,
+            "unit": metric.unit,
+            "ref_low": metric.ref_low,
+            "ref_high": metric.ref_high,
+            "judgment": metric.judgment,
+            "review_status": metric.review_status,
+            "confidence": metric.confidence,
+        })
+    confirmed_at = revision.confirmed_at or utcnow()
+    return {
+        # 版本号：rev_no 是业务版本，revision_id 是技术主键，两个都存，排查时不用 join
+        "revision_id": revision.id,
+        "rev_no": revision.rev_no,
+        "status": REV_EFFECTIVE,
+        "extractor_version": revision.extractor_version,
+        "confirmed_by": revision.confirmed_by,
+        "confirmed_at": confirmed_at.isoformat(),
+        "basic": {
+            "name": customer.name if customer is not None else "",
+            "gender": customer.gender if customer is not None else "unknown",
+            "birth_date": _iso(customer.birth_date) if customer is not None else None,
+            "report_date": _iso(report.report_date),
+            "phone_masked": customer.phone_masked if customer is not None else None,
+        },
+        "metrics": metric_rows,
+        "doctor_notes": [
+            {"text": note.text, "page_no": note.page_no, "confirmed": note.confirmed}
+            for note in revision.doctor_notes
+        ],
+    }
+
+
+__all__ = [
+    "ALLOWED_BASIC_PATCH",
+    "create_report",
+    "get_report_detail",
+    "confirm_basic",
+    "review_metrics",
+    "confirm_effective",
+    "metrics_summary",
+]
