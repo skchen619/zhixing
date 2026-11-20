@@ -12,3 +12,5 @@ data/eval/
 *.log
 .DS_Store
 Thumbs.db
+pip-build-*/
+pip-*/

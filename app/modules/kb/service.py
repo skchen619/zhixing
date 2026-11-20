@@ -13,24 +13,15 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, ErrorCode
+from app.core.jobs import ensure_stages, get_or_create_job, run_stages
 from app.core.trace import record_trace
 from app.llm.base import LLMResult, approx_tokens
 from app.llm.registry import get_llm
 from app.models.domain import Org
 from app.models.kb import Guideline, GuidelineChunk
-
-# TODO(地基): app/core/jobs.py 从 app.core.db import utcnow，但 core/db.py 并没有导出它 →
-# 直接 import 会 ImportError。core 不在本模块写权限内，先运行时补一下；Lead 修好后这里是 no-op，可删。
-import app.core.db as _core_db  # noqa: E402
-from app.models.base import utcnow as _utcnow  # noqa: E402
-
-if not hasattr(_core_db, "utcnow"):
-    _core_db.utcnow = _utcnow  # type: ignore[attr-defined]
-
-from app.core.jobs import ensure_stages, get_or_create_job, run_stages  # noqa: E402
-from app.modules.kb.chunking import chunk_guideline  # noqa: E402
-from app.modules.kb.embedding import embed_chunks  # noqa: E402
-from app.modules.kb.schemas import ChunkDraft  # noqa: E402
+from app.modules.kb.chunking import chunk_guideline
+from app.modules.kb.embedding import embed_chunks
+from app.modules.kb.schemas import ChunkDraft
 
 _STAGE_NAMES = ["chunk", "embed", "index"]
 
