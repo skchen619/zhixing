@@ -1,0 +1,85 @@
+# 知衡 · 产品功能图 / 业务流程图 / 技术栈
+
+> 这份文档回答三个问题：**现在产品有什么能力**（图 1）、**业务怎么跑**（图 2、图 4）、**用什么技术栈**（图 3）。
+> 所有「已实现」项都在仓库里能跑到；标 **P1** 的是明确没做的，写在文档里比藏起来更安全。
+
+![图 1 产品能力地图](diagrams/fig1-capability.png)
+
+## 一、能力地图速览
+
+| 模块 | 已实现 | 待完善 / P1 |
+| --- | --- | --- |
+| 报告接入与核对（5 块） | PDF 双引擎解析、竖排表格还原、规则+LLM 抽取、引文/页码/置信度、三级门禁、修订 rN+生效指针+快照、job/stage 断点续跑、sha256 幂等、指标乐观锁 | — |
+| 知识库与检索（5 块） | 条款级切分、text-embedding-v3 向量、BM25+向量 RRF、启发式重排、检索调试台、指南版本幂等入库、服务端引用校验、回答准入双闸门 | pgvector 真库/HNSW 只在迁移里备好，未实跑 |
+| 干预方案与计划（5 块） | 按生效修订生成、结构化 claims、强制引用、无依据拒答、28 天任务、门禁 4 签发冻结/退回 | 打卡、随访、复评、长效记忆版本 |
+| 评测与可观测（5 块） | 合成评测集（7 类难例）、四层指标、端到端引用率、外部版式巡检、成本延迟报表、ai_trace、审计日志 | 消融实验落成表、CI 回归门禁 |
+| 管理后台（前端 6 页） | 工作台、报告列表/上传、报告核对（三闸门）、检索调试台、方案详情（签发/退回）、指南库 | 登录/权限、列表分页与搜索 |
+| 工程与交付 | Alembic 21 表迁移（PG 分支含 HNSW）、SQLite 零依赖、Compose、59 个测试、真模型预检+阈值定标 | Celery worker、MinIO 实现、OCR、多租户/等保/HIS |
+
+## 二、业务流程图
+
+![图 2 端到端业务流程](diagrams/fig2-flow.png)
+
+四个门禁的位置与状态词（页面原文）：
+
+| 门禁 | 谁点 | 做什么 | 状态变化 |
+| --- | --- | --- | --- |
+| 1 | 健康管理师 | 核对姓名/性别/生日/体检日 | `draft → confirmed` |
+| 2 | 健康管理师 | 24 项指标逐项采纳/纠偏（乐观锁） | 指标 `pending → adopted/corrected` |
+| 3 | 健康管理师 | 确认生效，切 `effective_revision_id`、冻结快照 | `confirmed → effective`，旧版 `superseded` |
+| 4 | 健康管理师 | 方案签发（冻结 `snapshot_json`）/ 退回 | `draft → approved / superseded` |
+
+## 三、引用校验链路（产品的核心差异化）
+
+![图 4 引用校验链路](diagrams/fig4-citation.png)
+
+实测（真实 qwen 模型，5 份报告端到端）：**20 条 claim → 17 条可溯源（85%）· 3 条转人工 · 0 条幻觉引用流出方案**。
+
+## 四、技术栈
+
+![图 3 技术栈分层](diagrams/fig3-stack.png)
+
+| 层 | 组件 | 版本 | 为什么是它 |
+| --- | --- | --- | --- |
+| 前端 | Jinja2 + 原生 JS + 手写 CSS | 3.1 / — | 零构建，clone 即看；换 Vue 只替换 templates/static |
+| HTTP | FastAPI / Uvicorn | ≥0.110 / — | 自动 OpenAPI、Pydantic 校验、SSE 易扩展 |
+| 应用 | SQLAlchemy 2.0（同步）/ Alembic | ≥2.0.30 / ≥1.13 | 同步栈让 Celery/脚本/接口同一套 Session，少一层心智 |
+| 校验 | Pydantic v2 | ≥2.6 | 结构化输出强约束（claim 必须带 evidence） |
+| 模型 | qwen-plus + text-embedding-v3 | — | 国内可稳定调用；fake 实现让测试与演示零成本 |
+| 任务 | job / job_stage 表 | — | 业务长流程自己管状态（Celery 只留开关） |
+| 数据 | SQLite（默认）/ PostgreSQL 16 + pgvector | — | 本地零依赖；生产向量库与业务库同事务 |
+| 存储 | 本地文件（MinIO 接口已抽象） | — | 原件与快照分离，重建索引不丢文件 |
+| PDF | pypdf（优先）+ PyMuPDF（兜底） | ≥4.2 / ≥1.24 | 前者保表格行结构，后者容错坏文件 |
+| 质量 | pytest / 合成评测集 / cost_report | 59 tests | 离线可跑；指标可手算复核 |
+
+## 五、接口一览（15 个 API + 6 个页面）
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| POST | `/api/v1/intake/reports` | 上传报告（幂等，返回 job 进度） |
+| GET | `/api/v1/intake/reports/{id}` | 报告详情（修订/指标/阶段进度） |
+| POST | `/api/v1/intake/reports/{id}/confirm-basic` | 门禁 1 |
+| PUT | `/api/v1/intake/reports/{id}/metrics` | 门禁 2（批量采纳/纠偏） |
+| POST | `/api/v1/intake/reports/{id}/confirm-effective` | 门禁 3 |
+| GET | `/api/v1/intake/metrics/summary` | 指标看板 |
+| POST/GET | `/api/v1/kb/guidelines` | 指南入库 / 列表 |
+| GET | `/api/v1/kb/guidelines/{id}` | 指南详情与分片 |
+| POST | `/api/v1/kb/search` | 检索调试（四路分数） |
+| GET | `/api/v1/plans/answerability` | 回答准入（政策 + 证据双闸门） |
+| POST | `/api/v1/plans/generate` | 生成方案草稿（无依据拒答） |
+| GET | `/api/v1/plans/{id}` | 方案详情 |
+| POST | `/api/v1/plans/{id}/approve` · `/reject` | 门禁 4 签发 / 退回 |
+| POST/GET | `/api/v1/eval/runs` | 评测跑批 / 历史 |
+| GET | `/api/v1/eval/runs/{id}/report` | 指标明细 |
+| 页面 | `/` `/reports` `/reports/{id}` `/search` `/plans` `/plans/{id}` `/guidelines` | 管理后台 6 页 |
+
+## 六、已知限制（面试主动说，比被问出来强）
+
+| 限制 | 现状 | 影响 / 下一步 |
+| --- | --- | --- |
+| 扫描件不支持 | 判失败转人工（不做假 OCR） | 外部 15 份里 2 份属此类；接 OCR 后转成成功率 |
+| 检索指标是同源上限 | Recall@5 = 1.0 是「同源语料内」 | 真实跨文档会掉；外部版式 13/15 才是鲁棒性证据 |
+| 登录是演示身份 | `X-User-Email` 头 + 演示账号 | 无角色矩阵；接 SSO/OAuth 是 P1 |
+| 异步只有开关 | `TASK_MODE=celery` 未实现 worker | 目前 inline 同步；压测/多实例前要补 |
+| 向量库未实跑 | SQLite 下 Python 余弦 | 迁移里有 vector + HNSW，需要真 PG 才生效 |
+| 无多租户/等保 | 单机构部署 | 医疗合规前置条件，不在骨架期范围 |

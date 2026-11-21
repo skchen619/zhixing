@@ -154,7 +154,7 @@ static/       样式与原生 JS（app.css 一套变量主题 + 5 个页面脚�
 alembic/       迁移脚本
 scripts/       引导、造数据、跑评测、预检、成本报表
 tests/         pytest（59 个，全部离线可跑）
-docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）
+docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUCT_MAP.md（功能图与技术栈）
 ```
 
 ## 核心设计（面试可以直接讲这几条）
