@@ -13,7 +13,8 @@ dependencies = [
     "python-multipart>=0.0.9",
     "httpx>=0.27",
     "pypdf>=4.2",
-    "pymupdf>=1.24",  # 真实机构 PDF 的坏 xref/对象流，pypdf 读不了时由它兜底
+    "pymupdf>=1.24",   # 真实机构 PDF 的坏 xref/对象流，pypdf 读不了时由它兜底
+    "jinja2>=3.1",     # 服务端渲染模板（前端零构建）
 ]
 
 [project.optional-dependencies]

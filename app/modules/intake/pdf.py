@@ -1,10 +1,10 @@
-"""PDF 按页取文本：**双引擎**（PyMuPDF 优先，pypdf 兜底）。
+"""PDF 按页取文本：**双引擎**（pypdf 优先，PyMuPDF 兜底）。
 
-为什么不是一个库：
-- 真实机构导出的 PDF 里，坏 xref、线性化、对象流、跨页表格都很常见；
-  pypdf 对这类文件会直接 `incorrect startxref pointer` 罢工，MuPDF 通常还能读。
-- 反过来，MuPDF 读「纯文本 PDF 的表格顺序」有时不如 pypdf 规整，所以保留 pypdf 作为第二选择。
-先 MuPDF、失败再无 MuPDF 结果时用 pypdf；两个都读不出正文 → 明确判失败转人工。
+为什么这个顺序：
+- pypdf 会保留表格的「行」结构（`1 空腹血糖 5.0 mmol/L 3.9-6.1`），我们的行式抽取正则吃的就是这个；
+- PyMuPDF 读坏 xref / 对象流更宽容，但**会把表格拆成每个单元格一行**，
+  必须靠 `rules._merge_cell_rows` 再拼回去（会丢空的「提示」列，所以拼回逻辑按变长块处理）。
+所以：先 pypdf（结构优先），读不出文本再 PyMuPDF（容错优先）。两个都读不出 → 判失败转人工。
 
 为什么不做 OCR：扫描件（图片型 PDF）抽出来是空文本。我们的选择是**明确判失败并转人工**，
 而不是「假装读到了」——体检数据一旦编错，下游方案和引用链全部失真。
@@ -74,9 +74,10 @@ def extract_pages(data: bytes) -> list[PageText]:
     if not data or not data.strip():
         raise AppError(ErrorCode.PARSE_FAILED, "上传文件为空，无法解析")
 
-    texts = _extract_with_pymupdf(data)
+    # 顺序很重要：pypdf 保留表格行结构，行式正则依赖它；PyMuPDF 只作容错兜底
+    texts = _extract_with_pypdf(data)
     if not texts or not any(text.strip() for text in texts):
-        texts = _extract_with_pypdf(data)
+        texts = _extract_with_pymupdf(data)
     if not texts:
         raise AppError(ErrorCode.PARSE_FAILED, "文件不是有效的 PDF，或页面结构已损坏")
 

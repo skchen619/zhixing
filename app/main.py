@@ -9,6 +9,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.api.routes import api_router
@@ -18,6 +19,8 @@ from app.core.db import engine
 from app.core.errors import AppError
 from app.core.storage import get_storage
 from app.llm.registry import get_llm
+from app.web.views import STATIC_DIR
+from app.web.views import router as web_router
 
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("zhixing")
@@ -43,6 +46,9 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.include_router(api_router)
+    # 前端：静态资源 + 服务端渲染页面（/static 与 6 个页面路由，见 app/web/views.py）
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    app.include_router(web_router)
 
     @app.get("/health", tags=["ops"], summary="存活检查")
     def health() -> dict:

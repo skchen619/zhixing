@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="card">
+  <div class="card-head">
+    <h2>上传体检报告</h2>
+    <span class="hint">同一份文件重复上传会命中幂等（按 sha256 只建一次），不会重复花钱解析</span>
+  </div>
+  <div class="card-body">
+    <div class="form-inline">
+      <div class="field" style="min-width:320px">
+        <label for="reportFile">报告 PDF（可复制文本；扫描件会判失败转人工）</label>
+        <input class="input" id="reportFile" type="file" accept="application/pdf">
+      </div>
+      <div class="field">
+        <label for="reportDate">体检日期（可选）</label>
+        <input class="input" id="reportDate" type="date">
+      </div>
+      <button class="btn primary" id="uploadBtn">上传并开始解析</button>
+      <span class="help" id="uploadHint"></span>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-head">
+    <h2>报告列表</h2>
+    <span class="hint">共 {{ rows | length }} 份（最近 60 份）</span>
+  </div>
+  <div class="card-body tight">
+    {% if rows %}
+    <div class="table-wrap">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>客户</th><th>状态</th><th>体检日期</th><th>页数</th>
+            <th>生效修订</th><th>接入时间</th><th>报告 ID</th><th></th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for row in rows %}
+          {% set r = row.report %}
+          <tr>
+            <td class="strong">{{ row.customer_name }}</td>
+            <td><span class="badge {{ st('report', r.status).cls }}">{{ st('report', r.status).text }}</span></td>
+            <td>{{ r.report_date | dt }}</td>
+            <td class="num">{{ r.page_count or '-' }}</td>
+            <td class="mono">{{ r.effective_revision_id | short(6) if r.effective_revision_id else '—' }}</td>
+            <td class="muted">{{ r.created_at | dt }}</td>
+            <td class="mono">{{ r.id | short(8) }}</td>
+            <td class="nowrap"><a class="btn sm" href="/reports/{{ r.id }}">进入核对</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty">
+      <strong>还没有报告</strong>
+      上面选一份 PDF 上传，或者在终端生成一份合成报告：
+      <code>python scripts/make_eval_set.py --out data/eval/base --extraction 1 --qa 0 --refusal 0</code>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/page-reports.js"></script>
+{% endblock %}

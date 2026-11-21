@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div class="grid grid-4">
+  <div class="card stat">
+    <div class="label">待处理报告</div>
+    <div class="value">{{ pending_reports }}<small>份</small></div>
+    <div class="foot">待基础确认 / 待指标审核</div>
+  </div>
+  <div class="card stat">
+    <div class="label">已生效报告</div>
+    <div class="value">{{ report_stats.get('effective', 0) }}<small>份</small></div>
+    <div class="foot">已通过三级门禁、可生成方案</div>
+  </div>
+  <div class="card stat">
+    <div class="label">待签发方案</div>
+    <div class="value">{{ plan_stats.get('draft', 0) }}<small>个</small></div>
+    <div class="foot">已签发 {{ plan_stats.get('approved', 0) }} 个</div>
+  </div>
+  <div class="card stat">
+    <div class="label">建议引用核验率</div>
+    <div class="value">{{ verified_rate | pct }}</div>
+    <div class="foot">共 {{ total_claims }} 条建议 · 待人工 {{ claim_stats.get('needs_human', 0) }} 条</div>
+  </div>
+</div>
+
+<div class="grid grid-2-1">
+  <div class="card">
+    <div class="card-head">
+      <h2>最近接入的体检报告</h2>
+      <a class="btn sm" href="/reports">全部报告</a>
+    </div>
+    <div class="card-body tight">
+      {% if recent %}
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>客户</th><th>报告状态</th><th>体检日期</th><th>解析进度</th><th>接入时间</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+          {% for row in recent %}
+            {% set r = row.report %}
+            <tr>
+              <td class="strong">{{ row.customer_name }}</td>
+              <td><span class="badge {{ st('report', r.status).cls }}">{{ st('report', r.status).text }}</span></td>
+              <td>{{ r.report_date | dt }}</td>
+              <td class="mono">{{ (r.page_count or '-') }} 页 · {{ r.file_sha256[:8] }}</td>
+              <td class="muted">{{ r.created_at | dt }}</td>
+              <td class="nowrap"><a class="btn sm" href="/reports/{{ r.id }}">核对</a></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty">
+        <strong>还没有任何报告</strong>
+        先跑一次种子数据（24 项指标 + 示例指南）：
+        <code>python scripts/dev_bootstrap.py</code><br>
+        然后到 <a href="/reports">体检报告</a> 页面拖一份 PDF 上来。
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <div class="card-head"><h2>知识库与模型</h2></div>
+      <div class="card-body">
+        <dl class="kv">
+          <dt>指南</dt><dd>{{ guideline_count }} 部 · {{ chunk_count }} 个条款分片</dd>
+          <dt>模型</dt><dd>{{ 'qwen-plus（在线）' if provider == 'qwen' else 'fake（离线确定性）' }}</dd>
+          <dt>调用次数</dt><dd>{{ calls }} 次</dd>
+          <dt>累计成本</dt><dd>{{ cost | money }}</dd>
+          <dt>平均延迟</dt><dd>{{ avg_latency | number(0) }} ms</dd>
+          <dt>任务模式</dt><dd>{{ task_mode }}</dd>
+        </dl>
+        <div class="divider"></div>
+        <div class="btn-row">
+          <a class="btn sm" href="/search">检索调试台</a>
+          <a class="btn sm" href="/guidelines">指南库</a>
+          <a class="btn sm" href="/health/workers" target="_blank" rel="noopener">调用明细</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>这条流水线的三道门禁</h2></div>
+      <div class="card-body">
+        <div class="alert info" style="margin-bottom:10px">
+          <div>
+            <strong>AI 只出底稿，人点确认才生效。</strong><br>
+            <span class="small">基础信息确认 → 指标逐项采纳/纠偏 → 确认生效 → 方案签发。</span>
+          </div>
+        </div>
+        <dl class="kv">
+          <dt>已确认修订</dt><dd>{{ report_stats.get('reviewing', 0) }} 份待指标审核</dd>
+          <dt>已生效</dt><dd>{{ report_stats.get('effective', 0) }} 份</dd>
+          <dt>方案状态</dt><dd>待签发 {{ plan_stats.get('draft', 0) }} · 已签发 {{ plan_stats.get('approved', 0) }}</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

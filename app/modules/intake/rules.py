@@ -308,6 +308,33 @@ def _is_known_metric_name(text: str) -> bool:
     return bool(match) and match.group(0).strip() != ""
 
 
+def _match_cell_block(flattened: list[tuple[int, str]], index: int) -> tuple[str, int] | None:
+    """尝试把 index 处的「竖排单元格」还原成一行；匹配不上返回 None。
+
+    为什么长度不固定：不同 PDF 引擎/报告模板的单元格数量不一样——
+    pymupdf 读表格会丢掉空的「提示」列，于是变成 5 行（序号/项目/结果/单位/参考范围）。
+    所以参考区间和标记都要按「存在才吃」的方式处理，不能写死 6 行。
+    """
+    total = len(flattened)
+    if index + 3 >= total or not _CELL_SEQ_RE.match(flattened[index][1]):
+        return None
+    name = flattened[index + 1][1]
+    value = flattened[index + 2][1]
+    if not (_CELL_VALUE_RE.match(value) and _is_known_metric_name(name)):
+        return None
+    parts = [name, value, flattened[index + 3][1]]
+    consumed = 4
+    cursor = index + 4
+    if cursor < total and _CELL_RANGE_RE.match(flattened[cursor][1]):
+        parts.append(flattened[cursor][1])
+        consumed += 1
+        cursor += 1
+        if cursor < total and _CELL_FLAG_RE.match(flattened[cursor][1]):
+            parts.append(flattened[cursor][1])
+            consumed += 1
+    return " ".join(part for part in parts if part), consumed
+
+
 def _merge_cell_rows(flattened: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """把竖排单元格表格还原成一行式文本；识别不出时原样返回，不影响其它版式。"""
     merged: list[tuple[int, str]] = []
@@ -315,21 +342,12 @@ def _merge_cell_rows(flattened: list[tuple[int, str]]) -> list[tuple[int, str]]:
     total = len(flattened)
     while index < total:
         page_no, line = flattened[index]
-        if index + 5 < total and _CELL_SEQ_RE.match(line):
-            name = flattened[index + 1][1]
-            value = flattened[index + 2][1]
-            unit = flattened[index + 3][1]
-            ref = flattened[index + 4][1]
-            flag = flattened[index + 5][1]
-            if (
-                _CELL_VALUE_RE.match(value)
-                and _CELL_RANGE_RE.match(ref)
-                and _CELL_FLAG_RE.match(flag)
-                and _is_known_metric_name(name)
-            ):
-                merged.append((page_no, f"{name} {value} {unit} {ref} {flag}".strip()))
-                index += 6
-                continue
+        block = _match_cell_block(flattened, index)
+        if block is not None:
+            text, consumed = block
+            merged.append((page_no, text))
+            index += consumed
+            continue
         merged.append((page_no, line))
         index += 1
     return merged

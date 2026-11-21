@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block content %}
+
+<div id="planPage"
+     data-plan-id="{{ plan.id }}"
+     data-plan-status="{{ plan.status }}"
+     data-refusal="{{ '1' if plan.refusal_reason else '0' }}">
+
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2>{{ customer.name if customer else plan.customer_id }}</h2>
+        <div class="hint">
+          方案 <span class="mono">{{ plan.id }}</span> ·
+          引用修订 <span class="mono">{{ plan.revision_id | short(8) }}</span> ·
+          创建于 {{ plan.created_at | dt }}
+        </div>
+      </div>
+      <div class="chips">
+        <span class="badge {{ st('plan', plan.status).cls }}">{{ st('plan', plan.status).text }}</span>
+        {% if plan.refusal_reason %}<span class="badge warn">无依据拒答</span>{% endif %}
+        {% if plan.snapshot_json %}<span class="badge ok">快照已冻结</span>{% endif %}
+        <a class="btn sm" href="/plans">返回列表</a>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="grid grid-4">
+        <div><div class="small">建议条数</div><div class="strong" style="font-size:18px">{{ claims | length }}</div></div>
+        <div><div class="small">引用已核验</div><div class="strong" style="font-size:18px">{{ claim_status.get('verified', 0) }}</div></div>
+        <div><div class="small">待人工补依据</div><div class="strong" style="font-size:18px">{{ claim_status.get('needs_human', 0) }}</div></div>
+        <div><div class="small">计划任务</div><div class="strong" style="font-size:18px">{{ tasks | length }} 条 / 28 天</div></div>
+      </div>
+      {% if plan.summary %}
+      <div class="section-title">方案摘要</div>
+      <div class="quote">{{ plan.summary }}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if plan.refusal_reason %}
+  <div class="card">
+    <div class="card-head"><h2>系统拒答</h2></div>
+    <div class="card-body">
+      <div class="alert warn">
+        <div>
+          <strong>没有生成可签发方案</strong><br>
+          原因：{{ plan.refusal_reason }}<br>
+          <span class="small">
+            这是正确行为：知识库里没有足够依据时不编造建议。处理方式有两种——
+            补充指南语料到知识库，或由健康管理师人工撰写方案后走线下签发。
+          </span>
+        </div>
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <a class="btn sm" href="/search">去检索调试台看召回分数</a>
+        <a class="btn sm" href="/guidelines">看知识库</a>
+      </div>
+    </div>
+  </div>
+  {% else %}
+
+  <div class="card">
+    <div class="card-head">
+      <h2>逐条建议与引用</h2>
+      <span class="hint">每条建议都必须能指回具体条款；引用校验不通过的直接被拦下，不会进方案</span>
+    </div>
+    <div class="card-body tight">
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr><th>#</th><th>领域</th><th>建议</th><th>关联指标</th><th>引用条款</th><th>证据强度</th><th>状态</th></tr>
+          </thead>
+          <tbody>
+          {% for claim in claims %}
+            <tr>
+              <td class="num">{{ claim.seq }}</td>
+              <td><span class="chip">{{ domain_label(claim.domain) }}</span></td>
+              <td style="max-width:420px">{{ claim.text }}</td>
+              <td>
+                {% for code in claim.metric_refs %}<span class="clause-tag">{{ code }}</span>{% else %}<span class="muted">—</span>{% endfor %}
+              </td>
+              <td>
+                {% if claim.evidence_chunk_ids %}
+                  <span class="chip strong">{{ claim.evidence_chunk_ids | length }} 条证据</span>
+                {% else %}<span class="muted">无</span>{% endif %}
+                {% if claim.reject_reason %}<div class="small">{{ claim.reject_reason }}</div>{% endif %}
+              </td>
+              <td style="min-width:110px">
+                {% if claim.min_similarity is not none %}
+                <div class="score-bar"><span class="{{ 'hot' if claim.min_similarity >= citation_min else '' }}" style="width: {{ (claim.min_similarity * 100) | round(0, 'floor') }}%"></span></div>
+                <div class="small">{{ '%.3f' % claim.min_similarity }}</div>
+                {% else %}<span class="muted">—</span>{% endif %}
+              </td>
+              <td><span class="badge {{ st('claim', claim.status).cls }}">{{ st('claim', claim.status).text }}</span></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>28 天执行计划</h2>
+      <span class="hint">周次按任务域轮转（饮食/运动/作息/指标监测），计划冻结后不随报告改版变化</span>
+    </div>
+    <div class="card-body">
+      {% for week, week_tasks in tasks | groupby('week_no') %}
+      {% set week_list = week_tasks | list %}
+      <div class="week-block">
+        <div class="week-head">
+          <span><strong>第 {{ week }} 周</strong>
+            <span class="small">· {{ week_list[0].scheduled_date | dt }} 起</span>
+          </span>
+          <span class="small">{{ week_list | length }} 条任务</span>
+        </div>
+        <div class="task-grid">
+          {% for task in week_list %}
+          <div class="task-cell">
+            <div class="d">W{{ task.week_no }}D{{ task.day_no }} · {{ task.scheduled_date | dt }}</div>
+            <div class="t">{{ task.title }}</div>
+            <div class="dom">{{ domain_label(task.domain) }}</div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>门禁 4 · 人工签发</h2></div>
+    <div class="card-body">
+      {% if plan.status == 'approved' %}
+      <div class="alert ok">
+        <div>
+          <strong>已签发</strong>，快照已冻结（此后任何人都改不动已签发内容）。<br>
+          <span class="small">
+            签发人 <span class="mono">{{ plan.approved_by or '-' }}</span> ·
+            签发时间 {{ plan.approved_at | dt }}
+          </span>
+        </div>
+      </div>
+      {% else %}
+      <div class="field" style="margin-bottom:12px">
+        <label>审核意见（签发后写入快照，可追溯）</label>
+        <textarea class="textarea" id="approveNote" placeholder="例如：已核对指南条款与客户指标，同意按此方案执行四周后复评。"></textarea>
+      </div>
+      <div class="btn-row">
+        <button class="btn accent" id="approveBtn">确认签发并冻结快照</button>
+        <button class="btn danger" id="rejectBtn">退回修改</button>
+        <span class="help">不可逆动作：签发后只能新建版本，不能改这一版</span>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/page-plan-detail.js"></script>
+{% endblock %}
