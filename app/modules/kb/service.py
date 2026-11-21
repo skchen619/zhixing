@@ -7,15 +7,14 @@
 """
 from __future__ import annotations
 
-import time
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError, ErrorCode
 from app.core.jobs import ensure_stages, get_or_create_job, run_stages
-from app.core.trace import record_trace
-from app.llm.base import LLMResult, approx_tokens
+from app.core.trace import record_embed_trace
+from app.llm.base import approx_tokens
 from app.llm.registry import get_llm
 from app.models.domain import Org
 from app.models.kb import Guideline, GuidelineChunk
@@ -81,22 +80,16 @@ def ingest_guideline(
         drafts = [ChunkDraft.model_validate(item) for item in raw_chunks]
         if not drafts:  # 断点续跑且 chunk 阶段 checkpoint 缺失：重新切一次，保证可继续
             drafts = chunk_guideline(text, title=title)
-        started = time.perf_counter()
         vectors = embed_chunks(llm, drafts)
         state["drafts"] = drafts
         state["vectors"] = vectors
-        # embed 返回裸向量、没有 LLMResult，只能按字数估算输入 token 记成本（fake 下为 0 元）
-        record_trace(
+        record_embed_trace(
             db,
-            LLMResult(
-                provider=llm.provider,
-                model=llm.model,
-                input_tokens=sum(approx_tokens(d.text) for d in drafts),
-                latency_ms=int((time.perf_counter() - started) * 1000),
-            ),
+            llm,
             task_type="guideline_embed",
             org_id=job_org_id,
             related_type="guideline",
+            fallback_tokens=sum(approx_tokens(d.text) for d in drafts),
         )
         return {"vector_count": len(vectors)}
 
@@ -223,3 +216,4 @@ def _fallback_org_id(db: Session) -> str:
     if org is None:  # pragma: no cover - 正常启动 bootstrap 会建演示机构
         raise AppError(ErrorCode.VALIDATION_FAILED, "系统内还没有机构，无法记录指南入库任务", 400)
     return org.id
+

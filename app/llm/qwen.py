@@ -1,8 +1,10 @@
-"""阿里云百炼（OpenAI 兼容协议）实现。
+﻿"""阿里云百炼（OpenAI 兼容协议）实现。
 
 只依赖 httpx，不引 openai SDK——少一个依赖，也更容易讲清「就是两个 HTTP 接口」。
 """
 from __future__ import annotations
+
+import time
 
 import httpx
 
@@ -29,6 +31,9 @@ class QwenLLM(BaseLLM):
         self.embedding_model = settings.embedding_model
         self.base_url = settings.dashscope_base_url.rstrip("/")
         self.api_key = settings.dashscope_api_key
+        # embedding 接口不返回 LLMResult，用这个字段把「上一次向量化的用量」带给埋点层，
+        # 否则成本看板里向量化永远是 0 元（真实账单里它占比不小）。
+        self.last_embed_usage: dict[str, float] = {"tokens": 0, "cost_cny": 0.0, "latency_ms": 0}
         if not self.api_key:
             raise ModelUnavailable("MODEL_UNAVAILABLE", "未配置 DASHSCOPE_API_KEY")
 
@@ -59,6 +64,7 @@ class QwenLLM(BaseLLM):
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         payload = {"model": self.embedding_model, "input": texts}
+        started = time.perf_counter()
         try:
             resp = httpx.post(f"{self.base_url}/embeddings", headers=self._headers(), json=payload, timeout=60)
         except httpx.HTTPError as exc:
@@ -66,7 +72,15 @@ class QwenLLM(BaseLLM):
         if resp.status_code != 200:
             raise ModelUnavailable("PROVIDER_REJECTED", f"HTTP {resp.status_code}: {resp.text[:200]}")
         data = resp.json()
+        usage = data.get("usage") or {}
+        tokens = int(usage.get("total_tokens") or sum(approx_tokens(text) for text in texts))
+        self.last_embed_usage = {
+            "tokens": tokens,
+            "cost_cny": round(tokens / 1000 * _EMBED_PRICE, 6),
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+        }
         return [item["embedding"] for item in data["data"]]
 
 
 __all__ = ["QwenLLM", "ModelUnavailable", "_EMBED_PRICE", "_PRICE_IN", "_PRICE_OUT"]
+

@@ -38,6 +38,8 @@ class StructuredOutputError(RuntimeError):
 class BaseLLM:
     provider = "base"
     model = ""
+    # 上一次向量化的用量（provider 负责填；没有就按字数估算，见 core/trace.record_embed_trace）
+    last_embed_usage: dict[str, float] = {}
 
     # ---- 必须由子类实现
     def _chat(self, system: str, user: str) -> LLMResult:

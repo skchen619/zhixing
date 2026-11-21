@@ -1,4 +1,4 @@
-﻿"""混合召回：向量（Python 余弦）+ BM25 → RRF 融合 → 确定性 rerank。
+"""混合召回：向量（Python 余弦）+ BM25 → RRF 融合 → 确定性 rerank。
 
 为什么不在 SQL 里算向量：骨架运行环境是纯 SQLite，没有 pgvector；把候选（上限 2000 条）取到
 Python 里算余弦，几十毫秒级，换来「同一份代码 SQLite/PG 都能跑」。真上 PG 时把 `_load_candidates`
@@ -14,15 +14,14 @@ from __future__ import annotations
 
 import math
 import re
-import time
 from collections import Counter
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.trace import record_trace
-from app.llm.base import LLMResult, approx_tokens
+from app.core.trace import record_embed_trace
+from app.llm.base import approx_tokens
 from app.llm.registry import get_llm
 from app.models.kb import Guideline, GuidelineChunk
 from app.modules.kb.embedding import embed_texts
@@ -68,18 +67,13 @@ def retrieve(
         return RetrievalResult(query=query, hits=[], top_score=0.0, used_rerank=True)
 
     llm = get_llm()
-    started = time.perf_counter()
     query_vector = embed_texts(llm, [query])[0]
-    record_trace(
+    record_embed_trace(
         db,
-        LLMResult(
-            provider=llm.provider,
-            model=llm.model,
-            input_tokens=approx_tokens(query),
-            latency_ms=int((time.perf_counter() - started) * 1000),
-        ),
+        llm,
         task_type="kb_query_embed",
         org_id=org_id,
+        fallback_tokens=approx_tokens(query),
     )
 
     vector_scores = [_cosine(query_vector, chunk.embedding) for chunk in chunks]
@@ -240,4 +234,5 @@ def _clause_number_hit(query: str, clause_no: str) -> bool:
         if number == clause or clause.startswith(number + "."):
             return True
     return False
+
 

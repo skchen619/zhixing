@@ -36,13 +36,47 @@ uvicorn app.main:app --reload --port 8000
 | `GET /health/deps` | 数据库 / 存储 / 模型 / 任务模式 |
 | `GET /health/workers` | job 状态分布 + 模型调用成本与延迟 |
 
-想用真实模型：`.env` 里把 `LLM_PROVIDER=qwen` 并填 `DASHSCOPE_API_KEY`（其余不动）。
+## 接真实模型（3 步，约 15 分钟）
+
+默认 `LLM_PROVIDER=fake`：离线、确定性、零成本，用来跑测试和演示链路。**换成通义千问只改配置、不动代码**——`app/llm/registry.py` 按 `LLM_PROVIDER` 选实现，所有业务模块只依赖 `BaseLLM` 抽象。
+
+```dotenv
+# 1) .env：前两行必填，其余可选
+LLM_PROVIDER=qwen
+DASHSCOPE_API_KEY=sk-xxxxxxxx
+# CHAT_MODEL=qwen-plus            # 生成/抽取用的聊天模型
+# EMBEDDING_MODEL=text-embedding-v3
+# EMBEDDING_DIM=1024              # 必须与模型实际维度一致，否则检索静默失效
+```
+
+```bash
+# 2) 预检（会真的花几分钱）：验证 chat / 结构化输出 / 向量维度，失败会给排查方向
+python scripts/check_llm.py
+
+# 3) 重建库 + 重灌语料 + 重定标 + 重跑评测
+#    （向量模型变了，旧向量不可复用，必须删库重来）
+rm var/dev.db                      # Windows: del var\dev.db
+python scripts/dev_bootstrap.py
+python scripts/check_llm.py --calibrate
+python scripts/run_eval.py --dataset data/eval/base --limit 5
+```
+
+为什么第 3 步必须重定标：`fake` 是字符哈希向量，真实模型是语义向量，**两者分数分布差一个量级**；沿用 fake 下调好的 `RETRIEVAL_MIN_SCORE` 会出现「全拒答」或「全不拒答」。`--calibrate` 用「域内最低分 vs 域外最高分」取中位定标，可复现、可解释。
+
+其他可选调优（都在 `app/llm/qwen.py`）：
+
+| 想做的事 | 改哪里 |
+| --- | --- |
+| 让模型输出严格 JSON（DashScope 支持 json_object） | `qwen.py:43` payload 加 `"response_format": {"type": "json_object"}` |
+| qwen3 系列关掉思考过程（省钱省时） | `qwen.py:43` payload 加 `"enable_thinking": False` |
+| 校准成本单价 | `qwen.py:13-15` 的 `_PRICE_IN / _PRICE_OUT / _EMBED_PRICE` |
 
 ## 常用命令
 
 ```bash
 alembic upgrade head            # 建表迁移（PostgreSQL 走这条；SQLite 开发模式启动时也会 create_all）
 python scripts/dev_bootstrap.py # 种子数据：24 项指标字典 + 示例指南
+python scripts/check_llm.py     # 模型预检；--calibrate 重新定标检索/引用阈值
 python scripts/make_eval_set.py --out data/eval/base            # 生成合成评测集
 python scripts/run_eval.py --dataset data/eval/base --limit 5   # 离线评测（分层指标 + report.md）
 python scripts/eval_citation.py --dataset data/eval/base --limit 5  # 端到端引用率（真的走门禁+方案）
