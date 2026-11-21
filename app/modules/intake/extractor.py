@@ -122,8 +122,13 @@ def extract_from_text(
     )
 
     uncovered = [spec for spec in specs if spec["code"] not in covered]
-    if not uncovered:
-        # 字典里 24 项都被规则认出来了，没有长尾可兜——不花模型的钱
+    # 只把「原文里真的出现过名字/别名」的指标送去模型兜底。
+    # 为什么必须过滤：字典有 24 项，一份报告通常只有 8-19 项；把没出现的项也列进 prompt，
+    # 模型要在长文里逐项确认「没有」，输出变长、耗时从 0.6s 涨到 12s，纯浪费钱。
+    page_joined = "\n".join(pages).lower()
+    missing = [spec for spec in uncovered if _mentioned_in_text(spec, page_joined)]
+    if not missing:
+        # 规则已覆盖 / 剩余项原文里根本没出现——不花模型的钱
         return draft
 
     try:
@@ -132,7 +137,7 @@ def extract_from_text(
         draft.trace_error = f"模型不可用: {type(exc).__name__}"
         return draft
 
-    prompt = _build_prompt(pages, uncovered)
+    prompt = _build_prompt(pages, missing)
     try:
         batch, result = model.chat_structured(prompt, _LlmBatch, system=_SYSTEM_PROMPT)
     except Exception as exc:  # noqa: BLE001 - 结构化失败不能拖垮整个解析任务
@@ -174,6 +179,30 @@ def _normalize(text: str) -> str:
     return re.sub(r"\s+", "", text or "")
 
 
+def _mentioned_in_text(spec: dict[str, Any], page_joined_lower: str) -> bool:
+    """指标名/别名是否在原文里出现过（用于把 LLM 兜底的候选集缩到最小）。"""
+    candidates = [spec.get("name_cn") or "", *(spec.get("aliases") or [])]
+    return any(alias and alias.lower() in page_joined_lower for alias in candidates)
+
+
+def _locate_quote(quote: str, normalized_pages: list[str], claimed_page: int) -> int | None:
+    """在「模型声称的页码」优先找引文；找不到再全文找，找到就按真实页码纠正。
+
+    为什么要跨页兜底：真实报告里表格会被分页切断，模型给的 page_no 经常差一页；
+    如果坚持「页码必须完全正确」，会把真实存在的好引文全部丢掉（外部版式实测踩过）。
+    但「全文都找不到」仍然是硬拒绝——那是编造，宁可少抽。
+    """
+    needle = _normalize(quote)
+    if not needle:
+        return None
+    if 1 <= claimed_page <= len(normalized_pages) and needle in normalized_pages[claimed_page - 1]:
+        return claimed_page
+    for index, page_text in enumerate(normalized_pages, start=1):
+        if needle in page_text:
+            return index
+    return None
+
+
 def _to_float(value: Any) -> float | None:
     if value is None or str(value).strip() == "":
         return None
@@ -189,8 +218,18 @@ def _validate_llm_metrics(
     specs: list[dict[str, Any]],
     covered: set[str],
 ) -> list[MetricItemDraft]:
-    """把模型输出过滤成可用草稿：代码合法 + 页码合法 + 引文真实存在，缺一即丢。"""
+    """把模型输出过滤成可用草稿：代码合法 + 未覆盖 + 页码合法 + 引文真实存在，缺一即丢。
+
+    「按名称去重」是必须的：指标字典有三份来源（DB 种子、规则内置表、评测集），
+    同一个指标可能有两套 code（曾经 `肌酐` 在规则表里叫 creatinine、在 DB 里叫 cr），
+    规则抽了前者、模型又补了后者，同一条指标就被算成 2 条 → 评测 precision 掉到 0.8。
+    """
     spec_by_code = {spec["code"]: spec for spec in specs}
+    covered_names = {
+        spec_by_code[code].get("name_cn")
+        for code in covered
+        if code in spec_by_code and spec_by_code[code].get("name_cn")
+    }
     normalized_pages = [_normalize(text) for text in pages]
     accepted: list[MetricItemDraft] = []
     for raw in batch.metrics:
@@ -199,16 +238,22 @@ def _validate_llm_metrics(
         code = str(raw.get("metric_code") or "").strip().lower()
         if code not in spec_by_code or code in covered:
             continue
+        spec = spec_by_code[code]
+        if spec.get("name_cn") and spec["name_cn"] in covered_names:
+            # 名称已被规则覆盖：模型换了个 code 重说一遍，丢弃
+            continue
         try:
             page_no = int(raw.get("page_no") or 0)
         except (TypeError, ValueError):
-            continue
-        if page_no < 1 or page_no > len(pages):
-            continue
+            page_no = 0
         quote = str(raw.get("source_quote") or "").strip()
-        if not quote or _normalize(quote) not in normalized_pages[page_no - 1]:
-            # 引文对不上原文 = 模型在编，直接丢弃（宁可少抽，不能编）
+        if not quote:
             continue
+        located = _locate_quote(quote, normalized_pages, page_no)
+        if located is None:
+            # 引文在全文里都找不到 = 模型在编，直接丢弃（宁可少抽，不能编）
+            continue
+        page_no = located
         value = _to_float(raw.get("value_num"))
         spec = spec_by_code[code]
         ref_low = _to_float(raw.get("ref_low"))

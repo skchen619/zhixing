@@ -1,4 +1,4 @@
-﻿"""全局配置。所有可调项都能用环境变量覆盖（见 .env.example）。"""
+"""全局配置。所有可调项都能用环境变量覆盖（见 .env.example）。"""
 from __future__ import annotations
 
 from functools import lru_cache

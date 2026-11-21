@@ -75,17 +75,24 @@ def main() -> int:
             if not metrics:
                 rows.append({"case": pdf_path.stem, "claims": 0, "note": "抽取为空，跳过"})
                 continue
-            intake.confirm_basic(db, report.id, actor_id="eval", patch={})
-            db.commit()
-            intake.review_metrics(
-                db, report.id, actor_id="eval",
-                items=[{"metric_code": m["metric_code"], "action": "adopted"} for m in metrics],
-            )
-            db.commit()
-            revision = intake.confirm_effective(db, report.id, actor_id="eval")
-            db.commit()
+            # 幂等重跑：这份报告的 sha 之前传过且已生效时，直接复用生效修订，
+            # 不再走一遍门禁（门禁本身会拦「非 draft 不能确认」，重复跑就会卡在这里）。
+            already_effective = detail["report"].get("effective_revision_id")
+            if already_effective:
+                revision_id = str(already_effective)
+            else:
+                intake.confirm_basic(db, report.id, actor_id="eval", patch={})
+                db.commit()
+                intake.review_metrics(
+                    db, report.id, actor_id="eval",
+                    items=[{"metric_code": m["metric_code"], "action": "adopted"} for m in metrics],
+                )
+                db.commit()
+                revision = intake.confirm_effective(db, report.id, actor_id="eval")
+                db.commit()
+                revision_id = revision.id
 
-            plan = generate_plan(db, org_id=org_id, revision_id=revision.id,
+            plan = generate_plan(db, org_id=org_id, revision_id=revision_id,
                                  start_date=dt.date.today())
             db.commit()
             claims = list(plan.claims)

@@ -1,4 +1,4 @@
-﻿"""运维与评测：job/stage（幂等 + 断点续跑）、模型调用 trace、审计日志、评测集。"""
+"""运维与评测：job/stage（幂等 + 断点续跑）、模型调用 trace、审计日志、评测集。"""
 from __future__ import annotations
 
 import datetime as dt

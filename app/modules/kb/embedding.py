@@ -1,7 +1,8 @@
 """分片向量化：小批量 + 失败重试一次。
 
-为什么批量 20：embedding 接口单次条数有上限、一次塞太多容易超时/限流；
-骨架期取保守值，后面换 qwen 时按模型上限调即可，所以把它做成参数而不是常量硬编码到循环里。
+批大小为什么是 10：阿里云百炼 `text-embedding-v3` 单次最多 10 条
+（实测 >10 直接 400 `batch size is invalid, it should not be larger than 10`）。
+批次大小做成参数而不是写进循环，换别的 embedding 模型时只改这里一处。
 """
 from __future__ import annotations
 
@@ -9,7 +10,8 @@ from app.core.errors import AppError, ErrorCode
 from app.llm.base import BaseLLM
 from app.modules.kb.schemas import ChunkDraft
 
-_BATCH_SIZE = 20
+# 供应商硬限制：text-embedding-v3 单请求 ≤10 条
+_BATCH_SIZE = 10
 
 
 def embed_texts(llm: BaseLLM, texts: list[str], *, batch_size: int = _BATCH_SIZE) -> list[list[float]]:
@@ -38,7 +40,8 @@ def _embed_batch(llm: BaseLLM, texts: list[str]) -> list[list[float]]:
             last_error = exc
     raise AppError(
         ErrorCode.MODEL_UNAVAILABLE,
-        f"向量化失败（已重试 1 次）: {type(last_error).__name__}",
+        # 必须带上供应商原始信息：骨架期曾因为只报异常类名，把「批次超限 400」误当成网络抖动
+        f"向量化失败（已重试 1 次）: {type(last_error).__name__}: {str(last_error)[:180]}",
         503,
     )
 

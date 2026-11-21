@@ -363,19 +363,36 @@ def _run_refusal_case(db: Session, case: Mapping[str, Any], org_id: str | None,
 # ---------------------------------------------------------------------------
 # 系统指标：延迟 / 成本
 # ---------------------------------------------------------------------------
-def _system_rows(db: Session, org_id: str | None, started_at: dt.datetime | None,
-                 finished_at: dt.datetime) -> list[dict[str, Any]]:
-    """从 ai_trace 聚合本次 run 期间的真实模型调用；没有调用就记 0（不编数据）。"""
+def _system_rows(db: Session, org_id: str | None, trace_baseline: int) -> list[dict[str, Any]]:
+    """从 ai_trace 聚合本次 run 期间的真实模型调用；没有调用就记 0（不编数据）。
+
+    为什么用「行数增量 + 最新 N 行」而不是时间窗口：
+    SQLite 存的是无时区 naive 时间，而进程里 `now(timezone.utc)` 是 aware，
+    两者比较会静默错位——曾经因此把 18 次真实调用统计成 1 次（成本少算两个数量级）。
+    计数窗口只依赖「本次跑批新增了几条 trace」，不做跨时钟比较。
+    """
+    from sqlalchemy import func
+
     from app.models.ops import AiTrace
 
-    since = _to_naive_utc(started_at) or _to_naive_utc(finished_at)
-    query = select(AiTrace.latency_ms, AiTrace.cost_cny).where(AiTrace.created_at >= since)
-    if org_id:
-        query = query.where(AiTrace.org_id == org_id)
-    records = db.execute(query).all()
-    latencies = [int(latency or 0) for latency, _cost in records]
-    cost_total = round(sum(float(cost or 0.0) for _latency, cost in records), 6)
-    detail = {"trace_count": len(records), "window_start": str(started_at), "window_end": str(finished_at)}
+    after_count = db.scalar(select(func.count()).select_from(AiTrace)) or 0
+    window = max(0, int(after_count) - int(trace_baseline))
+    records = []
+    if window:
+        query = (
+            select(AiTrace.latency_ms, AiTrace.cost_cny, AiTrace.provider, AiTrace.task_type)
+            .order_by(AiTrace.created_at.desc(), AiTrace.id.desc())
+            .limit(window)
+        )
+        # 不按 org_id 过滤：评测里抽取调用是由 runner 直接调 extractor 发起的，
+        # 那条链路没有业务身份（ai_trace.org_id 为 None）；按 org 过滤会把它们漏掉。
+        records = db.execute(query).all()
+    latencies = [int(latency or 0) for latency, _cost, _p, _t in records]
+    cost_total = round(sum(float(cost or 0.0) for _l, cost, _p, _t in records), 6)
+    by_task: dict[str, float] = {}
+    for _latency, cost, _provider, task_type in records:
+        by_task[task_type] = round(by_task.get(task_type, 0.0) + float(cost or 0.0), 6)
+    detail = {"trace_count": len(records), "cost_by_task": by_task}
     return [
         {"metric_name": "latency_ms_p50", "value": _percentile(latencies, 50), "detail_json": detail},
         {"metric_name": "latency_ms_p95", "value": _percentile(latencies, 95), "detail_json": detail},
@@ -504,6 +521,13 @@ def run_eval(db: Session, *, dataset_dir: Path, limit: int | None = None,
         db.rollback()
         guideline_notes = [f"评测语料入库异常：{type(exc).__name__}: {exc}"]
 
+    # 先记录 ai_trace 基线行数：本次跑批新增了多少条，就是本次花了多少次模型调用
+    from sqlalchemy import func as _func
+
+    from app.models.ops import AiTrace as _AiTrace
+
+    trace_baseline = int(db.scalar(select(_func.count()).select_from(_AiTrace)) or 0)
+
     plan_cache: dict[str, Any] = {}
     try:
         for case in cases:
@@ -533,7 +557,7 @@ def run_eval(db: Session, *, dataset_dir: Path, limit: int | None = None,
                 })
 
         finished_at = dt.datetime.now(dt.timezone.utc)
-        rows.extend(_system_rows(db, org_id, started_at, finished_at))
+        rows.extend(_system_rows(db, org_id, trace_baseline))
 
         for item in rows:
             db.add(EvalResult(
@@ -607,4 +631,6 @@ def _write_metrics_csv(path: Path, by_metric: Mapping[str, Mapping[str, Any]]) -
 
 
 __all__ = ["run_eval", "RUNNER_VERSION"]
+
+
 

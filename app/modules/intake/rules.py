@@ -48,15 +48,15 @@ DEFAULT_METRIC_DICT: list[dict[str, Any]] = [
      "ref_low": 7.0, "ref_high": 45.0, "aliases": ["谷氨酰转移酶", "谷氨酰转肽酶", "γ-GT", "GGT"]},
     {"code": "tbil", "name_cn": "总胆红素", "unit": "μmol/L", "category": "肝功",
      "ref_low": 5.1, "ref_high": 19.0, "aliases": ["TBIL", "T-BIL"]},
-    {"code": "creatinine", "name_cn": "肌酐", "unit": "μmol/L", "category": "肾功",
+    {"code": "cr", "name_cn": "肌酐", "unit": "μmol/L", "category": "肾功",
      "ref_low": 44.0, "ref_high": 106.0, "aliases": ["血肌酐", "CREA", "SCr"]},
     {"code": "bun", "name_cn": "尿素氮", "unit": "mmol/L", "category": "肾功",
      "ref_low": 2.9, "ref_high": 8.2, "aliases": ["血尿素氮", "BUN"]},
-    {"code": "uric_acid", "name_cn": "尿酸", "unit": "μmol/L", "category": "肾功",
+    {"code": "ua", "name_cn": "尿酸", "unit": "μmol/L", "category": "肾功",
      "ref_low": 208.0, "ref_high": 428.0, "aliases": ["血尿酸", "UA", "URIC"]},
     {"code": "hba1c", "name_cn": "糖化血红蛋白", "unit": "%", "category": "代谢",
      "ref_low": 4.0, "ref_high": 6.0, "aliases": ["糖化血红蛋白A1c", "HbA1c", "A1C"]},
-    {"code": "hemoglobin", "name_cn": "血红蛋白", "unit": "g/L", "category": "血常规",
+    {"code": "hgb", "name_cn": "血红蛋白", "unit": "g/L", "category": "血常规",
      "ref_low": 130.0, "ref_high": 175.0, "aliases": ["血色素", "HGB", "HB"]},
     {"code": "wbc", "name_cn": "白细胞计数", "unit": "10^9/L", "category": "血常规",
      "ref_low": 3.5, "ref_high": 9.5, "aliases": ["白细胞", "WBC"]},
@@ -293,6 +293,48 @@ def _flatten_lines(pages: list[str]) -> list[tuple[int, str]]:
     return flattened
 
 
+# 「单元格逐行」版式：机构导出的 PDF 常把表格的一行拆成 6 行
+#   01 / 空腹血糖 / 6.32 / mmol/L / 3.9-6.1 / 偏高
+# 行式正则完全认不出，于是识别这种块并还原成「项目 值 单位 范围 标记」。
+_CELL_SEQ_RE = re.compile(r"^\d{1,2}$")
+_CELL_VALUE_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+_CELL_RANGE_RE = re.compile(r"^-?\d+(?:\.\d+)?\s*[-~—–～至到]\s*-?\d+(?:\.\d+)?$")
+_CELL_FLAG_RE = re.compile(r"^(?:正常|偏高|偏低|异常|未见异常|↑|↓|[HL]|—|-)?$")
+
+
+def _is_known_metric_name(text: str) -> bool:
+    """只有「项目名能被指标别名表认出」才合并，避免把随机 6 行文本拼在一起。"""
+    match = _ALIAS_RE.search(text or "")
+    return bool(match) and match.group(0).strip() != ""
+
+
+def _merge_cell_rows(flattened: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """把竖排单元格表格还原成一行式文本；识别不出时原样返回，不影响其它版式。"""
+    merged: list[tuple[int, str]] = []
+    index = 0
+    total = len(flattened)
+    while index < total:
+        page_no, line = flattened[index]
+        if index + 5 < total and _CELL_SEQ_RE.match(line):
+            name = flattened[index + 1][1]
+            value = flattened[index + 2][1]
+            unit = flattened[index + 3][1]
+            ref = flattened[index + 4][1]
+            flag = flattened[index + 5][1]
+            if (
+                _CELL_VALUE_RE.match(value)
+                and _CELL_RANGE_RE.match(ref)
+                and _CELL_FLAG_RE.match(flag)
+                and _is_known_metric_name(name)
+            ):
+                merged.append((page_no, f"{name} {value} {unit} {ref} {flag}".strip()))
+                index += 6
+                continue
+        merged.append((page_no, line))
+        index += 1
+    return merged
+
+
 def _note_block_indexes(flattened: list[tuple[int, str]], specs: dict[str, dict[str, Any]]) -> set[int]:
     """标出「医生结论区」的行号，指标解析要跳过它们，否则结论里的数字会被当成指标。
 
@@ -319,7 +361,8 @@ def parse_metrics(pages: list[str], *, metric_dict: list[dict[str, Any]] | None 
                  ) -> list[MetricItemDraft]:
     """规则抽指标，按 metric_code 去重（报告摘要有重复行，以置信度更高的一条为准）。"""
     specs = metric_specs(metric_dict)
-    flattened = _flatten_lines(pages)
+    # 先还原「单元格逐行」的表格版式，再走行式正则；识别不出则原样返回
+    flattened = _merge_cell_rows(_flatten_lines(pages))
     skip = _note_block_indexes(flattened, specs)
     best: dict[str, MetricItemDraft] = {}
     for index, (page_no, line) in enumerate(flattened):
@@ -417,3 +460,5 @@ __all__ = [
     "parse_basic",
     "parse_doctor_notes",
 ]
+
+
