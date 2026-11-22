@@ -10,13 +10,16 @@
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app.core.errors import ErrorCode
-from app.models.intake import REV_EFFECTIVE, MetricValue
+from app.models.base import utcnow
+from app.models.domain import Customer, Org
+from app.models.intake import REV_CONFIRMED, REV_EFFECTIVE, ExamReport, ExamRevision, MetricValue
 from app.models.ops import Job
 from app.modules.intake import service
 from app.modules.intake.extractor import extract_from_text
@@ -257,3 +260,76 @@ def test_http_metrics_summary(client):
     response = client.get("/api/v1/intake/metrics/summary")
     assert response.status_code == 200
     assert isinstance(response.json(), dict)
+
+
+# ---------------------------------------------------------------------------
+# 6. 坏输入的防守：解析失败/指标不足的报告不能被"硬推"到生效
+# ---------------------------------------------------------------------------
+def _make_failed_report(db, org_id: str, metric_count: int = 2) -> ExamReport:
+    """造一份「解析失败但留下了 draft 修订」的报告（pipeline 在 validate 阶段失败时就是这个形态）。"""
+    customer = Customer(org_id=org_id, name=f"失败客户-{uuid.uuid4().hex[:6]}", source_system="manual")
+    db.add(customer)
+    db.flush()
+    report = ExamReport(
+        org_id=org_id,
+        customer_id=customer.id,
+        status="failed",
+        file_key="reports/failed.pdf",
+        file_sha256=uuid.uuid4().hex,
+        received_at=utcnow(),
+        error_code="EXTRACTION_FAILED",
+    )
+    db.add(report)
+    db.flush()
+    revision = ExamRevision(report_id=report.id, rev_no=1, status="draft", extractor_version="rule-v1")
+    db.add(revision)
+    db.flush()
+    for index in range(metric_count):
+        db.add(MetricValue(
+            revision_id=revision.id, metric_code=f"mx{index}", name_cn=f"残留指标{index}",
+            value_num=1.0, unit="x", judgment="normal", review_status="pending", confidence=0.9,
+        ))
+    db.commit()
+    return report
+
+
+def test_failed_report_cannot_pass_any_gate(db, org_id):
+    """解析失败（不足 MIN_METRICS）的报告：门禁 1 与门禁 3 都必须拦，不能靠"点按钮"变成有效档案。"""
+    report = _make_failed_report(db, org_id, metric_count=2)
+
+    with pytest.raises(HTTPException) as excinfo:
+        service.confirm_basic(db, report.id, actor_id="usr_test", patch={"name": "失败客户"})
+    db.rollback()
+    assert excinfo.value.status_code == 400
+    assert excinfo.value.detail["code"] == ErrorCode.INVALID_STATE
+
+    # 即使有人直接在库里把修订改成 confirmed（模拟绕过前端），门禁 3 也不能放行
+    revision = db.scalar(select(ExamRevision).where(ExamRevision.report_id == report.id))
+    revision.status = REV_CONFIRMED
+    for metric in revision.metrics:
+        metric.review_status = "adopted"
+    db.commit()
+
+    with pytest.raises(HTTPException) as excinfo2:
+        service.confirm_effective(db, report.id, actor_id="usr_test")
+    db.rollback()
+    assert excinfo2.value.detail["code"] == ErrorCode.INVALID_STATE
+    db.refresh(report)
+    assert report.status == "failed", "失败报告不许被推成 effective"
+
+
+def test_same_file_two_orgs_get_independent_reports_and_jobs(db, org_id, make_report_pdf):
+    """同一份文件被两个机构上传：报告与 job 必须各自独立（幂等键要带 org）。"""
+    data = make_report_pdf("cross-org")
+    other = Org(id="org_test_other", name="另一家机构", slug="other-org")
+    db.add(other)
+    db.commit()
+
+    report_a, job_a, created_a = _upload(db, org_id, data)
+    report_b, job_b, created_b = _upload(db, other.id, data)
+
+    assert created_a and created_b, "不同机构上传同一文件都应当新建自己的报告"
+    assert report_a.id != report_b.id and report_a.org_id != report_b.org_id
+    assert job_a.id != job_b.id, "job 幂等键必须按机构隔离，不能跨机构复用"
+    assert job_b.related_id == report_b.id
+    assert report_b.status != "uploaded", "B 机构的报告也必须被自己的 job 解析，而不是停在 uploaded"

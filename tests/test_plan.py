@@ -32,6 +32,7 @@ from app.models.plan import (
     PLAN_DRAFT,
     PLAN_SUPERSEDED,
     Claim,
+    Plan,
     PlanTask,
 )
 from app.modules.kb.retriever import retrieve
@@ -273,9 +274,14 @@ def test_approve_plan_freezes_snapshot_and_blocks_double_approve(db, org_id, mon
     assert approved.approved_at is not None
     snapshot = approved.snapshot_json
     assert snapshot["summary"]
-    assert len(snapshot["claims"]) == len(
-        db.scalars(select(Claim).where(Claim.plan_id == plan.id)).all()
-    )
+    claims = db.scalars(select(Claim).where(Claim.plan_id == plan.id)).all()
+    verified = [claim for claim in claims if claim.status == CLAIM_VERIFIED]
+    excluded = [claim for claim in claims if claim.status != CLAIM_VERIFIED]
+    # 签发快照只冻结「有可核验引用」的建议：无依据的 claim 不能借签发流到客户手里
+    assert len(snapshot["claims"]) == len(verified)
+    assert snapshot["excluded_claims_count"] == len(excluded)
+    assert all(item["status"] == CLAIM_VERIFIED for item in snapshot["claims"])
+    assert snapshot["tasks"], "任务要冻结进快照"
     assert len(snapshot["tasks"]) == 28
     assert snapshot["guideline_ids"], "快照要记住引用了哪些指南"
     assert snapshot["approved_at"] and snapshot["approved_by"] == "usr_approver"
@@ -291,6 +297,47 @@ def test_approve_plan_freezes_snapshot_and_blocks_double_approve(db, org_id, mon
         service.approve_plan(db, plan.id, actor_id="usr_approver")
     assert exc_info.value.code == ErrorCode.INVALID_STATE
     assert exc_info.value.status_code == 400
+
+
+def test_approve_plan_rejects_when_no_verified_claim(db, org_id):
+    """一条可核验引用都没有的方案，签发等于放行「无依据建议」，必须拦。"""
+    revision, report = _make_revision(db, org_id)
+    plan = Plan(
+        org_id=org_id, customer_id=report.customer_id, revision_id=revision.id,
+        status=PLAN_DRAFT, prompt_version="v1",
+    )
+    db.add(plan)
+    db.flush()
+    db.add(Claim(plan_id=plan.id, seq=1, domain="diet", text="多喝水",
+                 evidence_chunk_ids=[], status=CLAIM_NEEDS_HUMAN))
+    db.commit()
+
+    with pytest.raises(AppError) as exc_info:
+        service.approve_plan(db, plan.id, actor_id="usr_x")
+    assert exc_info.value.code == ErrorCode.INVALID_STATE
+    assert exc_info.value.status_code == 400
+
+
+def test_approve_plan_second_signer_is_rejected(db, org_id, monkeypatch):
+    """两个会话同时打开 draft 方案：第二个人签发必须失败，否则审计里会出现两个签发人。"""
+    from app.core.db import SessionLocal
+
+    plan, _revision = _generate(db, org_id, monkeypatch)
+    session_a, session_b = SessionLocal(), SessionLocal()
+    try:
+        plan_a = session_a.get(Plan, plan.id)
+        plan_b = session_b.get(Plan, plan.id)
+        assert plan_a.status == PLAN_DRAFT and plan_b.status == PLAN_DRAFT
+
+        service.approve_plan(session_b, plan_b.id, actor_id="usr_b")
+        session_b.commit()
+
+        with pytest.raises(AppError) as exc_info:
+            service.approve_plan(session_a, plan_a.id, actor_id="usr_a")
+        assert exc_info.value.code == ErrorCode.INVALID_STATE
+    finally:
+        session_a.close()
+        session_b.close()
 
 
 def test_reject_plan_marks_superseded_and_keeps_reason(db, org_id, monkeypatch):
@@ -311,3 +358,14 @@ def test_reject_plan_marks_superseded_and_keeps_reason(db, org_id, monkeypatch):
         )
     ).all()
     assert audit_rows
+
+
+def test_generate_plan_is_idempotent_per_revision(db, org_id, monkeypatch):
+    """同一份生效修订重复生成方案：返回同一份草稿，不重复调模型、不堆矛盾草稿。"""
+    revision, _report = _make_revision(db, org_id)
+    monkeypatch.setattr(settings, "retrieval_min_score", 2.0)  # 走拒答分支，零模型调用
+
+    first = generator.generate_plan(db, org_id=org_id, revision_id=revision.id, start_date=START)
+    second = generator.generate_plan(db, org_id=org_id, revision_id=revision.id, start_date=START)
+
+    assert first.id == second.id

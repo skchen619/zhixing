@@ -8,13 +8,14 @@
 """
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.audit import log_audit
 from app.core.errors import AppError, ErrorCode
 from app.models.base import utcnow
 from app.models.plan import (
+    CLAIM_VERIFIED,
     PLAN_APPROVED,
     PLAN_DRAFT,
     PLAN_SUPERSEDED,
@@ -70,18 +71,25 @@ def get_plan(db: Session, plan_id: str) -> dict:
 
 
 def approve_plan(db: Session, plan_id: str, *, actor_id: str, note: str = "") -> Plan:
-    """门禁 4：人工签发。校验状态 → 冻结快照 → 改状态 → 写审计。"""
+    """门禁 4：人工签发。校验状态 → 过滤无依据建议 → 冻结快照 → 原子改状态 → 写审计。
+
+    审查发现并修掉的两个漏洞：
+    1. 原实现把 `needs_human`（无依据）的 claim 也冻进快照 —— 签发等于让无依据建议流到客户手里。
+       现在只冻结 `verified` 的 claim，其余记入 `excluded_claims`，一条 verified 都没有就拒绝签发。
+    2. 原实现是「读状态 → 改状态 → commit」，两个窗口同时签发都会成功、审计里两个签发人。
+       现在用条件 UPDATE（CAS）切状态，第二个签发者会收到 400。
+    """
     plan = _get_or_404(db, plan_id)
-    if plan.status != PLAN_DRAFT:
-        raise AppError(
-            ErrorCode.INVALID_STATE, f"只有 draft 方案可以签发，当前状态为 {plan.status}", 400
-        )
     if plan.refusal_reason:
         # 拒答方案没有任何指南依据，签发等于放行「无依据建议」——这是产品的红线，必须拦住
         raise AppError(
             ErrorCode.INVALID_STATE,
             "该方案是拒答草稿（无指南依据），不能签发；请先补充指南或人工改写",
             400,
+        )
+    if plan.status != PLAN_DRAFT:
+        raise AppError(
+            ErrorCode.INVALID_STATE, f"只有 draft 方案可以签发，当前状态为 {plan.status}", 400
         )
 
     now = utcnow()
@@ -94,10 +102,27 @@ def approve_plan(db: Session, plan_id: str, *, actor_id: str, note: str = "") ->
         .where(PlanTask.plan_id == plan.id)
         .order_by(PlanTask.week_no, PlanTask.day_no)
     ).all()
+    verified = [
+        claim for claim in claims
+        if claim.status == CLAIM_VERIFIED and claim.evidence_chunk_ids
+    ]
+    excluded = [claim for claim in claims if claim not in verified]
+    if not verified:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            "方案里没有任何通过引用校验的建议（全部无依据或证据太弱），不能签发；请先补充指南或人工改写",
+            400,
+        )
     # 冻结快照：以「签发这一刻」的数据为准，后续修订/改模都不再影响已签发方案
-    plan.snapshot_json = {
+    snapshot = {
         "summary": plan.summary,
-        "claims": [_claim_dict(claim) for claim in claims],
+        "claims": [_claim_dict(claim) for claim in verified],
+        "excluded_claims": [
+            {"id": claim.id, "seq": claim.seq, "status": claim.status,
+             "reason": claim.reject_reason}
+            for claim in excluded
+        ],
+        "excluded_claims_count": len(excluded),
         "tasks": [_task_snapshot(task) for task in tasks],
         "guideline_ids": list(plan.guideline_ids or []),
         "generated_at": previous.get("generated_at"),
@@ -106,9 +131,19 @@ def approve_plan(db: Session, plan_id: str, *, actor_id: str, note: str = "") ->
         "approved_at": now.isoformat(),
         "note": note,
     }
-    plan.status = PLAN_APPROVED
-    plan.approved_by = actor_id
-    plan.approved_at = now
+    # 条件更新：只有仍处于 draft 的那一次签发会成功，其余并发者拿 0 行 → 明确报冲突
+    updated = db.execute(
+        update(Plan)
+        .where(Plan.id == plan.id, Plan.status == PLAN_DRAFT)
+        .values(status=PLAN_APPROVED, approved_by=actor_id, approved_at=now, snapshot_json=snapshot)
+    ).rowcount
+    if not updated:
+        db.rollback()
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            "该方案已被其他人签发或状态已变化，请刷新后重试",
+            400,
+        )
     log_audit(
         db,
         org_id=plan.org_id,
@@ -117,9 +152,11 @@ def approve_plan(db: Session, plan_id: str, *, actor_id: str, note: str = "") ->
         object_id=plan.id,
         actor_id=actor_id,
         before={"status": PLAN_DRAFT},
-        after={"status": PLAN_APPROVED, "snapshot_frozen": True, "note": note},
+        after={"status": PLAN_APPROVED, "snapshot_frozen": True, "note": note,
+               "verified_claims": len(verified), "excluded_claims": len(excluded)},
     )
     db.commit()
+    db.refresh(plan)
     return plan
 
 

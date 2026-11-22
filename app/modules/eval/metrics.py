@@ -112,9 +112,14 @@ def field_prf(gold: Mapping[str, Mapping[str, Any]],
     fp = len(pred_norm) - tp
     fn = len(gold_norm) - tp
 
-    precision = _div(tp, tp + fp, empty_value=1.0)
-    recall = _div(tp, tp + fn, empty_value=1.0)
-    f1 = _div(2 * precision * recall, precision + recall, empty_value=0.0)
+    # 边界：pred 为空时不能给 precision=1.0。gold 非空 + pred 空 = 什么都没抽到，
+    # precision 必须是 0（否则「零输出抽取器」会拿满分，和 recall=0 自相矛盾）。
+    if tp + fp == 0:
+        precision = 1.0 if not gold_norm and not pred_norm else 0.0
+    else:
+        precision = tp / (tp + fp)
+    recall = 1.0 if (tp + fn) == 0 else tp / (tp + fn)
+    f1 = 0.0 if (precision + recall) == 0 else 2 * precision * recall / (precision + recall)
     return {
         "precision": _round(precision),
         "recall": _round(recall),

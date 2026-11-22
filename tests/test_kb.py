@@ -293,3 +293,73 @@ def test_validate_claims_verifies_real_evidence_and_marks_missing_evidence(db, o
     assert validated[1].status == "needs_human"
     assert validated[1].reject_reason == NO_EVIDENCE
     assert validated[1].min_similarity is None
+
+
+# ---------------------------------------------------------------------------
+# index 阶段失败后的可恢复性（审查 blocker B2）
+# ---------------------------------------------------------------------------
+def test_ingest_recovers_after_index_stage_failure(db, org_id, monkeypatch):
+    """index 阶段失败：不能留半成品指南、job 不能卡 running、重跑必须能补完分片。"""
+    from app.modules.kb import service as kb_service
+
+    title = f"失败重试指南-{uuid.uuid4().hex[:8]}"
+    real_write = kb_service._write_chunks
+    calls = {"count": 0}
+
+    def flaky_write(*args, **kwargs):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError("模拟 index 阶段写库失败")
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(kb_service, "_write_chunks", flaky_write)
+    with pytest.raises(RuntimeError):
+        kb_service.ingest_guideline(
+            db, org_id=org_id, title=title, publisher="测试", version="v1", text=SAMPLE_GUIDELINE
+        )
+
+    # 1) 失败不留半成品：没有 guideline 行，否则后续幂等短路会返回 0 分片指南，检索永久漏掉
+    assert db.scalar(select(Guideline).where(Guideline.title == title)) is None
+    # 2) job 必须落 failed，不能卡在 running
+    job = db.scalar(select(Job).where(Job.idempotency_key == f"guideline:{title}:v1"))
+    assert job is not None and job.status == "failed"
+
+    # 3) 第二次调用能恢复：重新切分/向量化并写入分片
+    guideline = kb_service.ingest_guideline(
+        db, org_id=org_id, title=title, publisher="测试", version="v1", text=SAMPLE_GUIDELINE
+    )
+    assert guideline.chunk_count > 0
+    chunk_count = db.scalar(
+        select(func.count()).select_from(GuidelineChunk).where(GuidelineChunk.guideline_id == guideline.id)
+    )
+    assert chunk_count == guideline.chunk_count
+
+def test_embed_texts_accumulates_usage_across_batches():
+    """25 段文本分 3 批：usage 必须累加三次，而不是只剩最后一批。"""
+    from app.modules.kb.embedding import embed_texts
+
+    class _UsageStub:
+        provider = "stub"
+        model = "stub-embed"
+        embedding_model = "stub-embed"
+
+        def __init__(self) -> None:
+            self.last_embed_usage = {"tokens": 0, "cost_cny": 0.0, "latency_ms": 0}
+            self.calls = 0
+
+        def embed(self, texts):
+            self.calls += 1
+            self.last_embed_usage = {
+                "tokens": len(texts) * 2,
+                "cost_cny": len(texts) * 0.001,
+                "latency_ms": 3,
+            }
+            return [[0.1, 0.2] for _ in texts]
+
+    stub = _UsageStub()
+    vectors = embed_texts(stub, [f"text-{index}" for index in range(25)])
+
+    assert len(vectors) == 25
+    assert stub.calls == 3, "25 条按 batch=10 应拆成 3 批"
+    assert stub.last_embed_usage["tokens"] == 50, "三批用量要累加（10*2 + 10*2 + 5*2）"
+    assert stub.last_embed_usage["latency_ms"] == 9

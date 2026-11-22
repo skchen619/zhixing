@@ -15,10 +15,27 @@ _BATCH_SIZE = 10
 
 
 def embed_texts(llm: BaseLLM, texts: list[str], *, batch_size: int = _BATCH_SIZE) -> list[list[float]]:
-    """按顺序返回文本向量；空列表直接返回空，避免无谓的模型调用。"""
+    """按顺序返回文本向量；空列表直接返回空，避免无谓的模型调用。
+
+    用量要跨批次累加：provider 每次只把「本批」用量写进 `last_embed_usage`，
+    只看最后一次会让 25 段文本 3 批只记 5 段的量（成本/延迟都失真，审查发现）。
+    """
     vectors: list[list[float]] = []
+    total_tokens = 0
+    total_cost = 0.0
+    total_latency = 0
     for start in range(0, len(texts), batch_size):
         vectors.extend(_embed_batch(llm, texts[start : start + batch_size]))
+        usage = getattr(llm, "last_embed_usage", None) or {}
+        total_tokens += int(usage.get("tokens") or 0)
+        total_cost += float(usage.get("cost_cny") or 0.0)
+        total_latency += int(usage.get("latency_ms") or 0)
+    if hasattr(llm, "last_embed_usage"):
+        llm.last_embed_usage = {
+            "tokens": total_tokens,
+            "cost_cny": round(total_cost, 6),
+            "latency_ms": total_latency,
+        }
     return vectors
 
 

@@ -46,8 +46,10 @@ def ingest_guideline(
     existing = db.scalar(
         select(Guideline).where(Guideline.title == title, Guideline.version == version)
     )
-    if existing is not None:
+    if existing is not None and (existing.chunk_count or 0) > 0:
         # 同一 title+version 视为同一份指南：重复导入是幂等操作，不产生新版本（版本由 AI/人工显式升级）
+        # 注意：chunk_count=0 说明上一轮在 index 阶段失败、留下了半成品指南 —— 必须重跑而不是直接返回，
+        # 否则这指南会永久没有分片、检索永远漏掉它（审查发现的静默失败）。
         return existing
 
     job_org_id = org_id or _fallback_org_id(db)
@@ -111,28 +113,20 @@ def ingest_guideline(
         drafts: list[ChunkDraft] = state.get("drafts") or []  # type: ignore[assignment]
         vectors: list[list[float]] = state.get("vectors") or []  # type: ignore[assignment]
         if not drafts or len(vectors) != len(drafts):
-            raise AppError(ErrorCode.JOB_FAILED, "index 阶段缺少 embedding 产物，无法建索引", 500)
-        # 重跑幂等：先清掉这份指南的旧分片，避免 (guideline_id, seq) 唯一约束冲突
-        for stale in db.scalars(
-            select(GuidelineChunk).where(GuidelineChunk.guideline_id == guideline.id)
-        ).all():
-            db.delete(stale)
-        db.flush()
-        for draft, vector in zip(drafts, vectors):
-            db.add(
-                GuidelineChunk(
-                    guideline_id=guideline.id,
-                    seq=draft.seq,
-                    clause_no=draft.clause_no,
-                    heading_path=draft.heading_path,
-                    text=draft.text,
-                    char_start=draft.char_start,
-                    char_end=draft.char_end,
-                    token_count=draft.token_count,
-                    embedding=vector,
-                )
+            # 断点续跑但内存态丢失（进程重启 / 上一轮 embed 阶段 checkpoint 不完整）：
+            # 重新切分 + 重新向量化，而不是直接报「缺少产物」把这份指南永久卡死。
+            # 代价是一次额外 embedding 调用，trace 里记 guideline_embed_retry 可查。
+            drafts = chunk_guideline(text, title=title)
+            vectors = embed_chunks(llm, drafts)
+            record_embed_trace(
+                db,
+                llm,
+                task_type="guideline_embed_retry",
+                org_id=job_org_id,
+                related_type="guideline",
+                fallback_tokens=sum(approx_tokens(d.text) for d in drafts),
             )
-        guideline.chunk_count = len(drafts)
+        _write_chunks(db, guideline, drafts, vectors)
         current_job.related_id = guideline.id
         return {"guideline_id": guideline.id, "chunk_count": guideline.chunk_count}
 
@@ -144,6 +138,40 @@ def ingest_guideline(
         raise AppError(ErrorCode.JOB_FAILED, "指南入库后未找到记录", 500)
     db.commit()
     return guideline
+
+
+def _write_chunks(
+    db: Session,
+    guideline: Guideline,
+    drafts: list[ChunkDraft],
+    vectors: list[list[float]],
+) -> None:
+    """替换写入这份指南的全部分片（含向量）。
+
+    抽成独立函数而不是写在 handler 里，是为了能测「index 阶段失败时不留半成品」：
+    测试把这个函数注入成抛异常，然后断言库里的 guideline 不可见 / 可被重跑修复。
+    重跑幂等：先删旧分片，避免 (guideline_id, seq) 唯一约束冲突。
+    """
+    for stale in db.scalars(
+        select(GuidelineChunk).where(GuidelineChunk.guideline_id == guideline.id)
+    ).all():
+        db.delete(stale)
+    db.flush()
+    for draft, vector in zip(drafts, vectors):
+        db.add(
+            GuidelineChunk(
+                guideline_id=guideline.id,
+                seq=draft.seq,
+                clause_no=draft.clause_no,
+                heading_path=draft.heading_path,
+                text=draft.text,
+                char_start=draft.char_start,
+                char_end=draft.char_end,
+                token_count=draft.token_count,
+                embedding=vector,
+            )
+        )
+    guideline.chunk_count = len(drafts)
 
 
 def get_guideline_detail(db: Session, guideline_id: str) -> dict:

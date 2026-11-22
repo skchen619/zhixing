@@ -12,7 +12,7 @@ import datetime as dt
 import hashlib
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -39,7 +39,7 @@ from app.models.intake import (
 from app.models.ops import Job, JobStage
 from app.modules.intake import rules
 from app.modules.intake.extractor import load_spec_map
-from app.modules.intake.pipeline import AUTO_CUSTOMER_NOTE, parse_report_job
+from app.modules.intake.pipeline import AUTO_CUSTOMER_NOTE, MIN_METRICS, parse_report_job
 
 # 门禁1允许人工修的基础信息字段（白名单，防止顺手改掉 org/customer 之类）
 ALLOWED_BASIC_PATCH = frozenset({"name", "gender", "birth_date", "report_date", "phone_masked"})
@@ -68,7 +68,9 @@ def create_report(
     if not data or not data.strip():
         raise AppError(ErrorCode.VALIDATION_FAILED, "上传文件内容为空")
     sha256 = hashlib.sha256(data).hexdigest()
-    idempotency_key = f"report:{sha256}"
+    # 幂等键必须带 org：报告唯一约束是 (org_id, sha256)，job 的唯一索引却是全局的。
+    # 不带 org 时，A 机构传过的文件会让 B 机构复用 A 的 job（并解析 A 的报告），跨机构串数据。
+    idempotency_key = f"report:{org_id}:{sha256}"
 
     existing = _find_report_by_sha(db, org_id, sha256)
     if existing is not None:
@@ -78,35 +80,35 @@ def create_report(
     storage = get_storage()
     file_key = storage.save_bytes(data, prefix="reports", filename=filename or "report.pdf")
 
-    customer = _resolve_customer(db, org_id=org_id, customer_id=customer_id,
-                                 sha256=sha256, source_system=source_system)
-    report = ExamReport(
-        org_id=org_id,
-        customer_id=customer.id,
-        status=REPORT_UPLOADED,
-        file_key=file_key,
-        file_sha256=sha256,
-        report_date=_coerce_date(report_date),
-        source_system=source_system,
-        received_at=utcnow(),
-    )
-    db.add(report)
-    db.flush()
-
-    job, _job_created = get_or_create_job(
-        db,
-        org_id=org_id,
-        kind="report_parse",
-        idempotency_key=idempotency_key,
-        payload={"filename": filename or "report.pdf", "sha256": sha256},
-        related_type="exam_report",
-        related_id=report.id,
-    )
-
     try:
+        customer = _resolve_customer(db, org_id=org_id, customer_id=customer_id,
+                                     sha256=sha256, source_system=source_system)
+        report = ExamReport(
+            org_id=org_id,
+            customer_id=customer.id,
+            status=REPORT_UPLOADED,
+            file_key=file_key,
+            file_sha256=sha256,
+            report_date=_coerce_date(report_date),
+            source_system=source_system,
+            received_at=utcnow(),
+        )
+        db.add(report)
+        db.flush()
+
+        job, _job_created = get_or_create_job(
+            db,
+            org_id=org_id,
+            kind="report_parse",
+            idempotency_key=idempotency_key,
+            payload={"filename": filename or "report.pdf", "sha256": sha256},
+            related_type="exam_report",
+            related_id=report.id,
+        )
         db.commit()
     except IntegrityError:
-        # 并发重复上传：唯一约束兜底，回滚后按幂等语义返回已有报告
+        # 并发重复上传：唯一约束兜底，回滚后按幂等语义返回已有报告。
+        # 注意 try 必须包住 flush —— 原实现只包了 commit，并发时 flush 先抛 IntegrityError 变成 500。
         db.rollback()
         existing = _find_report_by_sha(db, org_id, sha256)
         if existing is None:  # pragma: no cover - 唯一约束冲突必有对应报告
@@ -189,11 +191,27 @@ def get_report_detail(db: Session, report_id: str) -> dict[str, Any]:
 # 门禁1：确认基础信息
 # ---------------------------------------------------------------------------
 def confirm_basic(db: Session, report_id: str, *, actor_id: str, patch: dict[str, Any] | None) -> ExamRevision:
-    """门禁1。只允许 draft 修订进入；确认后修订变 confirmed，报告进入 reviewing。"""
+    """门禁1。只允许「解析成功且指标足够」的 draft 修订进入；确认后修订变 confirmed，报告进入 reviewing。
+
+    两道额外防守（审查发现的漏洞）：
+    1. 解析失败的 report 不能被确认——否则 failed 报告会被人工"点"成有效档案；
+    2. 指标数少于 MIN_METRICS 的修订不能确认——那是 pipeline 判失败转人工的形态，
+       人工应该在「新建报告/补录」流程里处理，而不是硬推门禁。
+    """
     report = _get_report(db, report_id)
+    if report.status == REPORT_FAILED:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            "该报告解析失败（可能是扫描件或版式损坏），不能确认基础信息；请重新上传或走人工补录",
+        )
     revision = _latest_revision(db, report)
     if revision is None:
         raise AppError(ErrorCode.INVALID_STATE, "报告还没有解析结果，无法确认基础信息")
+    if len(revision.metrics) < MIN_METRICS:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            f"仅抽取到 {len(revision.metrics)} 项指标（少于 {MIN_METRICS} 项），该报告已按失败转人工，不能确认",
+        )
     if revision.status != REV_DRAFT:
         raise AppError(
             ErrorCode.INVALID_STATE,
@@ -205,9 +223,16 @@ def confirm_basic(db: Session, report_id: str, *, actor_id: str, patch: dict[str
         raise AppError(ErrorCode.VALIDATION_FAILED, f"不支持修改的字段: {unknown}")
 
     before, after = _apply_basic_patch(db, report, patch)
-    revision.status = REV_CONFIRMED
-    revision.confirmed_by = actor_id
-    revision.confirmed_at = utcnow()
+    now = utcnow()
+    # 条件更新（CAS）：两个窗口同时点「确认」时只有一个能成功，避免出现两次确认、两份不同的 confirmed 记录
+    updated = db.execute(
+        update(ExamRevision)
+        .where(ExamRevision.id == revision.id, ExamRevision.status == REV_DRAFT)
+        .values(status=REV_CONFIRMED, confirmed_by=actor_id, confirmed_at=now)
+    ).rowcount
+    if not updated:
+        db.rollback()
+        raise AppError(ErrorCode.INVALID_STATE, "该修订已被他人确认，请刷新后重试")
     report.status = REPORT_REVIEWING
     log_audit(
         db,
@@ -220,6 +245,7 @@ def confirm_basic(db: Session, report_id: str, *, actor_id: str, patch: dict[str
         after={"revision_status": REV_CONFIRMED, **after},
     )
     db.commit()
+    db.refresh(revision)
     return revision
 
 
@@ -343,9 +369,19 @@ def confirm_effective(db: Session, report_id: str, *, actor_id: str) -> ExamRevi
     不能因为后续改指标就悄悄改变已签发内容的含义。
     """
     report = _get_report(db, report_id)
+    if report.status == REPORT_FAILED:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            "该报告解析失败，不能确认生效；请重新上传或走人工补录",
+        )
     revision = _latest_revision(db, report)
     if revision is None:
         raise AppError(ErrorCode.INVALID_STATE, "报告还没有解析结果，无法确认生效")
+    if len(revision.metrics) < MIN_METRICS:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            f"仅抽取到 {len(revision.metrics)} 项指标（少于 {MIN_METRICS} 项），不能确认生效",
+        )
     if revision.status != REV_CONFIRMED:
         raise AppError(
             ErrorCode.INVALID_STATE,
@@ -360,11 +396,20 @@ def confirm_effective(db: Session, report_id: str, *, actor_id: str) -> ExamRevi
 
     old_revision_id = report.effective_revision_id
     old_revision = db.get(ExamRevision, old_revision_id) if old_revision_id else None
+    snapshot = _build_snapshot(db, report, revision)
+    # CAS：两个窗口同时点「确认生效」时只有一个能成功，否则会切两次指针、写两条 audit
+    updated = db.execute(
+        update(ExamRevision)
+        .where(ExamRevision.id == revision.id, ExamRevision.status == REV_CONFIRMED)
+        .values(status=REV_EFFECTIVE, snapshot_json=snapshot)
+    ).rowcount
+    if not updated:
+        db.rollback()
+        raise AppError(ErrorCode.INVALID_STATE, "该修订已被他人确认生效，请刷新后重试")
+
     if old_revision is not None and old_revision.id != revision.id:
         old_revision.status = REV_SUPERSEDED
 
-    revision.status = REV_EFFECTIVE
-    revision.snapshot_json = _build_snapshot(db, report, revision)
     report.effective_revision_id = revision.id
     report.status = REPORT_EFFECTIVE
     log_audit(
@@ -380,6 +425,7 @@ def confirm_effective(db: Session, report_id: str, *, actor_id: str) -> ExamRevi
                "rev_no": revision.rev_no, "snapshot_frozen": True},
     )
     db.commit()
+    db.refresh(revision)
     return revision
 
 

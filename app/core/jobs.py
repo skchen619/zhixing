@@ -104,6 +104,11 @@ def run_stages(db: Session, job: Job, handlers: dict[str, StageHandler]) -> Job:
         try:
             checkpoint = handler(job, stage) or {}
         except Exception as exc:  # noqa: BLE001 - 阶段失败要落库并保留错误码
+            # 先回滚：handler 可能已经 flush 了半成品（例如指南已建但分片没写），
+            # 直接 commit 会把这些半成品固化进库，后续按幂等键短路返回「0 分片指南」。
+            db.rollback()
+            stage = db.get(JobStage, stage.id)
+            job = db.get(Job, job.id)
             stage.status = STAGE_FAILED
             stage.error_code = getattr(exc, "code", ErrorCode.JOB_FAILED)
             stage.finished_at = utcnow()
@@ -111,7 +116,10 @@ def run_stages(db: Session, job: Job, handlers: dict[str, StageHandler]) -> Job:
             job.error_code = stage.error_code
             job.finished_at = utcnow()
             job.message = str(exc)[:500]
-            db.commit()
+            try:
+                db.commit()
+            except Exception:  # noqa: BLE001 - 状态落库本身失败时不能掩盖原始异常
+                db.rollback()
             raise
         stage.status = STAGE_SUCCEEDED
         stage.checkpoint_json = {**(stage.checkpoint_json or {}), **checkpoint}

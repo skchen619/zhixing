@@ -339,3 +339,16 @@ def test_run_eval_limit_slices_interleaved_cases(db, tmp_path: Path, monkeypatch
     assert result["case_total"] == 2
     assert seen == ["extraction"]  # 第 2 条是 qa，因 kb 不可用被跳过
     assert result["metrics"]["field_f1"] == 0.0  # pred 空 → tp=0，recall=0
+
+
+def test_field_prf_empty_pred_scores_zero_precision():
+    """预测为空而金标准非空：precision/recall/f1 都必须为 0，不能给零输出抽取器满分。"""
+    gold = {"FBG": {"value": 5.4, "unit": "mmol/L"}, "TG": {"value": 1.8, "unit": "mmol/L"}}
+    result = metrics.field_prf(gold, {})
+    assert result["precision"] == 0.0
+    assert result["recall"] == 0.0
+    assert result["f1"] == 0.0
+    assert result["tp"] == 0 and result["fn"] == 2
+    # 两边都空才算「没东西可错」
+    both_empty = metrics.field_prf({}, {})
+    assert both_empty["precision"] == 1.0 and both_empty["recall"] == 1.0

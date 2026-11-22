@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -24,6 +25,7 @@ from app.models.plan import (
     CLAIM_NEEDS_HUMAN,
     CLAIM_REJECTED,
     CLAIM_VERIFIED,
+    PLAN_APPROVED,
     PLAN_DRAFT,
     Claim,
     Plan,
@@ -72,6 +74,18 @@ def generate_plan(
 ) -> Plan:
     """生成方案草稿。三条出口：无依据拒答 / 全部引用被拒的拒答 / 正常草稿。"""
     revision = _load_revision(db, org_id=org_id, revision_id=revision_id)
+    # 幂等：同一份生效修订重复点「生成方案」不应重复调模型、也不应堆出多份互相矛盾的草稿。
+    # 已有未作废方案（draft/approved）时直接返回它；想重生成需先退回旧方案。
+    existing_plan = db.scalar(
+        select(Plan)
+        .where(
+            Plan.revision_id == revision.id,
+            Plan.status.in_([PLAN_DRAFT, PLAN_APPROVED]),
+        )
+        .order_by(Plan.created_at.desc())
+    )
+    if existing_plan is not None:
+        return existing_plan
     start = start_date or dt.date.today()
     metrics = list(revision.metrics)
     abnormal = [metric for metric in metrics if (metric.judgment or "unknown") != "normal"]
@@ -264,8 +278,12 @@ def _build_tasks(
     fallback_metric_codes: list[str],
 ) -> None:
     """W1D1 ~ W4D7 共 28 条任务。标题优先从同域 claim 派生，保证任务和「有依据的建议」对得上。"""
+    # 只有 verified 的建议才能驱动「28 天任务」的标题/依据；
+    # needs_human（无依据待补）的 claim 不参与派生，任务退回通用模板，避免把无依据建议变成可执行任务
     claims_by_domain: dict[str, list[Claim]] = {}
     for claim in claims:
+        if claim.status != CLAIM_VERIFIED:
+            continue
         claims_by_domain.setdefault(claim.domain, []).append(claim)
 
     for index in range(28):
