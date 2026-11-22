@@ -8,6 +8,7 @@ Pillow `Image.save(format="PDF")` 产出的是纯图片流（页面里没有文�
 from __future__ import annotations
 
 import io
+import uuid
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -18,6 +19,11 @@ from app.core.errors import ErrorCode
 from app.modules.intake.pdf import extract_pages
 
 FONT_PATH = "C:/Windows/Fonts/msyh.ttc"
+
+
+def unique_text() -> str:
+    """让每份测试 PDF 的字节唯一：conftest 的 DB 在用例间复用，同 sha 会被幂等命中。"""
+    return REPORT_TEXT.replace("SYN-EXAM-20260901-001", f"SYN-{uuid.uuid4().hex[:8]}")
 REPORT_TEXT = """康衡合成测试体检中心 健康体检报告
 姓名：林知远    性别：男    年龄：36 岁
 体检日期：2026-09-01    报告编号：SYN-EXAM-20260901-001
@@ -201,7 +207,7 @@ def test_scanned_upload_runs_ocr_stage_and_traces(db, org_id, monkeypatch):
     fake = FakeOCR([REPORT_TEXT])
     monkeypatch.setattr(pipeline, "get_ocr", lambda: fake)
 
-    report, job, created = _upload(db, org_id, image_only_pdf(REPORT_TEXT))
+    report, job, created = _upload(db, org_id, image_only_pdf(unique_text()))
 
     assert created is True
     stage_names = [stage.name for stage in sorted(job.stages, key=lambda s: s.seq)]
@@ -227,7 +233,7 @@ def test_text_upload_skips_ocr_stage_without_trace(db, org_id, monkeypatch):
     fake = FakeOCR([REPORT_TEXT])
     monkeypatch.setattr(pipeline, "get_ocr", lambda: fake)
 
-    report, job, _created = _upload(db, org_id, text_pdf())
+    report, job, _created = _upload(db, org_id, text_pdf(unique_text()))
 
     ocr_stage = next(stage for stage in job.stages if stage.name == "ocr")
     assert ocr_stage.checkpoint_json.get("skipped") is True
@@ -237,3 +243,71 @@ def test_text_upload_skips_ocr_stage_without_trace(db, org_id, monkeypatch):
 
     detail = intake_service.get_report_detail(db, report.id)
     assert len(detail["current_revision"]["metrics"]) >= 5
+
+# --------------------------------------------------------------------------- #
+# T6：扫描件能走完三道门禁 + 页面能看到「OCR 识别」
+# --------------------------------------------------------------------------- #
+def test_scanned_report_can_reach_effective(db, org_id, monkeypatch):
+    from app.modules.intake import pipeline, service
+    from app.modules.intake.ocr import FakeOCR
+
+    monkeypatch.setattr(pipeline, "get_ocr", lambda: FakeOCR([REPORT_TEXT]))
+    report, _job, _created = _upload(db, org_id, image_only_pdf(unique_text()))
+
+    service.confirm_basic(db, report.id, actor_id="usr_test", patch={"name": "林知远", "gender": "male"})
+    db.commit()
+    detail = service.get_report_detail(db, report.id)
+    service.review_metrics(
+        db, report.id, actor_id="usr_test",
+        items=[{"metric_code": m["metric_code"], "action": "adopted"} for m in detail["current_revision"]["metrics"]],
+    )
+    db.commit()
+    service.confirm_effective(db, report.id, actor_id="usr_test")
+    db.commit()
+
+    db.refresh(report)
+    assert report.status == "effective", "OCR 出来的指标经人工核对后必须可以生效"
+    revision = detail["current_revision"]
+    assert revision["metrics"], "扫描件也要有指标"
+    assert len(revision["metrics"]) >= 5
+
+
+def test_web_report_page_marks_ocr(client, monkeypatch):
+    """页面要能看出「这份报告是 OCR 出来的」，否则人工核对时不知道重点看哪里。"""
+    from app.modules.intake import pipeline
+    from app.modules.intake.ocr import FakeOCR
+
+    monkeypatch.setattr(pipeline, "get_ocr", lambda: FakeOCR([REPORT_TEXT]))
+    upload = client.post("/api/v1/intake/reports",
+                         files={"file": ("scan.pdf", image_only_pdf(unique_text()), "application/pdf")})
+    assert upload.status_code == 200, upload.text
+    report_id = upload.json()["report_id"]
+
+    page = client.get(f"/reports/{report_id}")
+    assert page.status_code == 200
+    assert "OCR" in page.text, "详情页必须标注 OCR 来源"
+    assert "识别" in page.text
+    assert "1 页" in page.text, "要显示 OCR 页数，便于核对"
+
+# --------------------------------------------------------------------------- #
+# T7：同一扫描件二次上传不重复 OCR（幂等 + 成本）
+# --------------------------------------------------------------------------- #
+def test_same_scanned_file_is_idempotent_and_not_re_ocr(db, org_id, monkeypatch):
+    from app.models.ops import AiTrace
+    from app.modules.intake import pipeline
+    from app.modules.intake.ocr import FakeOCR
+
+    fake = FakeOCR([REPORT_TEXT])
+    monkeypatch.setattr(pipeline, "get_ocr", lambda: fake)
+    data = image_only_pdf(unique_text())
+
+    first, job_first, created_first = _upload(db, org_id, data)
+    second, job_second, created_second = _upload(db, org_id, data)
+
+    assert created_first is True and created_second is False, "同一文件二次上传必须命中幂等"
+    assert first.id == second.id and job_first.id == job_second.id
+    assert fake.calls == 1, "幂等命中后不得再次调用 OCR（不能重复付费）"
+    traces = db.scalars(
+        select(AiTrace).where(AiTrace.task_type == "ocr_page", AiTrace.related_id == first.id)
+    ).all()
+    assert len(traces) == 1

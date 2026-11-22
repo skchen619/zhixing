@@ -82,7 +82,7 @@ def main() -> int:
                 detail = intake.get_report_detail(db, report.id)
                 metrics = (detail["current_revision"] or {}).get("metrics") or []
         except AppError as exc:
-            bucket = "need_ocr" if exc.code == "PARSE_FAILED" else "to_human"
+            bucket = "need_ocr" if exc.code in ("PARSE_FAILED", "OCR_UNAVAILABLE", "OCR_FAILED") else "to_human"
             rows.append({"file": pdf_path.name, "bucket": bucket,
                          "reason": exc.message[:60] if hasattr(exc, "message") else str(exc)[:60]})
             continue
@@ -92,12 +92,18 @@ def main() -> int:
             continue
         low = [m for m in metrics if float(m.get("confidence") or 0) < LOW_CONFIDENCE]
         abnormal = [m for m in metrics if str(m.get("judgment")) not in ("normal", "unknown")]
+        ocr_stage = next(
+            (s for s in ((detail.get("job") or {}).get("stages") or []) if s.get("name") == "ocr"),
+            None,
+        )
+        ocr_pages = int(((ocr_stage or {}).get("checkpoint") or {}).get("ocr_pages") or 0)
         rows.append({
             "file": pdf_path.name,
             "bucket": "ok" if len(metrics) >= MIN_METRICS else "to_human",
             "metrics": len(metrics),
             "low_confidence": len(low),
             "abnormal": len(abnormal),
+            "ocr_pages": ocr_pages,
             "seconds": round(time.perf_counter() - item_started, 1),
         })
 
@@ -136,11 +142,14 @@ def main() -> int:
         print(f"成功样本平均指标 {total_metrics / len(ok_rows):.1f} 项/份，"
               f"低置信度 {(sum(r['low_confidence'] for r in ok_rows) / total_metrics * 100):.1f}%")
     print(f"总耗时 {elapsed:.0f}s，模型调用 {window} 次，花费 ¥{cost:.4f}")
+    ocr_rows = [row for row in ok_rows if row.get("ocr_pages")]
+    ocr_pages_total = sum(int(row.get("ocr_pages") or 0) for row in ok_rows)
     print("\n结论口径（面试可以直接这么说）：")
     print(f"- 可复制文本的报告（含「单元格逐行」的表格版式）：{len(ok_rows)}/{len(pdfs)} 自动解析成功；")
-    print("- 扫描件（图片型 PDF）：当前直接判失败转人工，不做假 OCR；接 OCR 后这条会转成成功率；")
-    print("- 表格版式靠 `rules._merge_cell_rows` 把「序号/项目/结果/单位/范围/标记」6 行还原成一行，")
-    print("  这是外部版式巡检倒逼出来的改进（改进前只有 3/15 能解析）。")
+    print(f"- 扫描件（图片型 PDF）：{len(ocr_rows)} 份走 qwen-vl-ocr 识别后照常进入抽取，"
+          f"OCR 合计 {ocr_pages_total} 页（页图不落盘，OCR 文本进 rawtext）；")
+    print("- 外部版式巡检倒逼的三次改进：pypdf 优先保表格行结构 → `_merge_cell_rows` 还原竖排表格 → "
+          "扫描件 OCR 兜底；改进前只有 3/15 能解析。")
     return 0
 
 

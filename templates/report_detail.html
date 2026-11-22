@@ -65,6 +65,22 @@
         <span class="badge {{ st('job', job.status).cls }}">{{ st('job', job.status).text }}</span>
         {% if job.error_code %} · 错误码 <span class="mono">{{ job.error_code }}</span>{% endif %}
       </div>
+      {% if error_hint %}
+      <div class="small" style="margin-top:4px; color:#B53B3B">建议：{{ error_hint }}</div>
+      {% endif %}
+      {% if ocr_pages %}
+      <div class="alert info" style="margin-top:10px">
+        <div>
+          <strong>本报告包含 OCR 识别内容</strong>
+          <span class="badge info" style="margin-left:6px">OCR 识别 {{ ocr_pages }} 页</span>
+          <br>
+          <span class="small">
+            共识别 {{ ocr_chars }} 字。OCR 文字可能有错行、数字误识，核对指标时请以原件为准；
+            下面每项指标都带原文引文，方便逐条比对。
+          </span>
+        </div>
+      </div>
+      {% endif %}
       {% endif %}
     </div>
     {% endif %}

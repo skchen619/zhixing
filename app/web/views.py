@@ -40,6 +40,21 @@ templates.env.globals["retrieval_min_score"] = settings.retrieval_min_score
 
 router = APIRouter(include_in_schema=False)
 
+# 错误码 → 给运营看的人话。扫描件相关的 4 个码是新加的，页面直接解释「下一步做什么」，
+# 而不是只甩一个 OCR_UNAVAILABLE 让人猜。
+_ERROR_HINTS = {
+    "OCR_UNAVAILABLE": "扫描件需要 OCR：请确认已配置 DASHSCOPE_API_KEY（或设置 OCR_PROVIDER=off 时转人工录入）",
+    "OCR_FAILED": "OCR 调用失败（网络或供应商异常）：原始图片未落盘，可重新上传重试",
+    "OCR_EMPTY": "OCR 没识别出文字：图片可能过糊/倾斜/整页空白，建议重拍或转人工录入",
+    "OCR_PAGE_LIMIT": f"扫描件页数超过自动识别上限（{settings.ocr_max_pages} 页）：请拆分后重新上传",
+    "EXTRACTION_FAILED": "抽取到的指标不足：先看 OCR 阶段是否成功，再核对报告版式",
+    "PARSE_FAILED": "PDF 解析失败：文件可能损坏或加密，请重新导出后再传",
+}
+
+
+def _error_hint(code: str | None) -> str:
+    return _ERROR_HINTS.get(code or "", "")
+
 
 def _ctx(request: Request, active: str, title: str, subtitle: str = "", **extra) -> dict:
     return {
@@ -139,6 +154,13 @@ def report_detail_page(report_id: str, request: Request, db: Session = Depends(g
     pending = [m for m in metrics if m.get("review_status") == "pending"]
     abnormal = [m for m in metrics if m.get("judgment") not in ("normal", "unknown")]
     low_conf = [m for m in metrics if float(m.get("confidence") or 0) < 0.6]
+    # OCR 标记：从 ocr 阶段的 checkpoint 里取。扫描件页要让人工核对时知道「这些字是机器认的」
+    job = detail.get("job") or {}
+    ocr_stage = next((s for s in (job.get("stages") or []) if s.get("name") == "ocr"), None) or {}
+    ocr_checkpoint = ocr_stage.get("checkpoint") or {}
+    ocr_pages = int(ocr_checkpoint.get("ocr_pages") or 0)
+    ocr_chars = int(ocr_checkpoint.get("ocr_chars") or 0)
+    error_code = job.get("error_code")
     return _render("report_detail.html", _ctx(
         request, "reports", "报告核对", detail["report"]["customer_name"] or detail["report"]["id"],
         detail=detail,
@@ -149,6 +171,9 @@ def report_detail_page(report_id: str, request: Request, db: Session = Depends(g
         pending_count=len(pending),
         abnormal_count=len(abnormal),
         low_conf_count=len(low_conf),
+        ocr_pages=ocr_pages,
+        ocr_chars=ocr_chars,
+        error_hint=_error_hint(error_code),
     ))
 
 
