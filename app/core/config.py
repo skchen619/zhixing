@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     ocr_max_pages: int = 20
     ocr_dpi: int = 150  # 150 已够规则抽取；200 时单页延迟 14s、tokens 翻倍（T0 实测）
     ocr_price_per_page: float = 0.01  # 仅用于成本记账；供应商调价改这里
+    ocr_max_pixels: int = 4_000_000  # 单页渲染像素上限：超大页会自适应降 DPI，防内存打爆
+
+    # 安全 / 资源上限
+    max_upload_mb: int = 20          # 上传体积上限；超过直接 413
+    max_reparse_attempts: int = 2    # 失败报告自动重解析上限（重传同一文件不会无限触发付费 OCR）
+    trusted_hosts: str = "127.0.0.1,localhost,testserver"  # Host 白名单，防 DNS rebinding
 
     # 存储
     storage_backend: str = "local"

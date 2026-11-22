@@ -88,7 +88,9 @@ def create_report(
         # 如果失败原因是可重试的（未启用 OCR / 调用失败 / 识别为空），就地把失败阶段重跑一遍，
         # 而不是让用户对着「重新上传重试」的文案反复上传却永远拿到同一份失败记录。
         if existing.status == REPORT_FAILED and existing.error_code in RETRYABLE_ERROR_CODES and job is not None:
-            if settings.task_mode == "inline":
+            # 有上限：OCR 是付费调用，重传同一失败文件不能无限触发重跑（防自己把自己烧爆）
+            attempts = max((stage.attempts for stage in _stage_list(job)), default=0)
+            if settings.task_mode == "inline" and attempts < 1 + settings.max_reparse_attempts:
                 parse_report_job(db, job)
                 db.commit()
                 db.refresh(existing)

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_org_id
+from app.core.errors import AppError, ErrorCode
 from app.modules.kb import service
 from app.modules.kb.retriever import retrieve
 
@@ -40,9 +41,17 @@ def create_guideline(
     db: Session = Depends(get_db),
     org_id: str = Depends(get_org_id),
 ) -> dict:
+    # 机构归属只能落在自己机构：演示身份虽然可切用户，但服务端不能接受「把指南写进别人机构」
+    # （否则任何能调这个接口的人都能往别的机构知识库里塞内容，检索时还会被召回）。
+    if payload.org_id is not None and payload.org_id != org_id:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "不能把指南导入到其他机构；平台公共指南请由平台管理员单独维护",
+            403,
+        )
     guideline = service.ingest_guideline(
         db,
-        org_id=payload.org_id if payload.org_id is not None else org_id,
+        org_id=org_id,
         title=payload.title,
         publisher=payload.publisher,
         version=payload.version,

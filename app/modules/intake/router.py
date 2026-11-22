@@ -12,6 +12,8 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_demo_user
+from app.core.config import settings
+from app.core.errors import AppError, ErrorCode
 from app.models.domain import User
 from app.modules.intake import service
 from app.modules.intake.schemas import (
@@ -34,6 +36,14 @@ def create_report(
     user: User = Depends(get_demo_user),
 ) -> dict[str, Any]:
     data = file.file.read()
+    # 体积上限：不设限时一个超大 upload 就能把进程内存打满（DoS）。上限值可配置。
+    limit_bytes = settings.max_upload_mb * 1024 * 1024
+    if len(data) > limit_bytes:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"文件超过 {settings.max_upload_mb}MB 上限，请压缩或拆分后上传",
+            413,
+        )
     report, job, created = service.create_report(
         db,
         org_id=user.org_id,

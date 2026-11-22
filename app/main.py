@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import text
 
 from app.api.routes import api_router
@@ -45,6 +46,10 @@ def create_app() -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    # Host 白名单：没有它，任意恶意网页都能用 DNS rebinding 打到 127.0.0.1 的本地服务，
+    # 读报告 PII、触发上传甚至触发付费 OCR 调用。默认只允许本机 + 测试客户端。
+    allowed_hosts = [host.strip() for host in settings.trusted_hosts.split(",") if host.strip()]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts or ["127.0.0.1", "localhost"])
     app.include_router(api_router)
     # 前端：静态资源 + 服务端渲染页面（/static 与 6 个页面路由，见 app/web/views.py）
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

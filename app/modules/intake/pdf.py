@@ -103,10 +103,19 @@ def render_page_images(data: bytes, page_nos: list[int], dpi: int | None = None)
     try:
         with pymupdf.open(stream=data, filetype="pdf") as doc:
             images: list[bytes] = []
+            base_dpi = dpi or settings.ocr_dpi
             for page_no in page_nos:
                 if page_no < 1 or page_no > doc.page_count:
                     raise AppError(ErrorCode.OCR_FAILED, f"要识别的页码越界：{page_no}")
-                images.append(doc[page_no - 1].get_pixmap(dpi=dpi or settings.ocr_dpi).tobytes("png"))
+                page = doc[page_no - 1]
+                # 像素上限：超大页（如 4000x4000pt）按 150dpi 渲染会产出约 2 亿像素、200MB+ 的位图，
+                # 一张就能把进程内存打爆。超过上限时自适应降 DPI（保内容、限内存）。
+                scale = base_dpi / 72.0
+                estimated = (page.rect.width * scale) * (page.rect.height * scale)
+                if estimated > settings.ocr_max_pixels:
+                    scale *= (settings.ocr_max_pixels / estimated) ** 0.5
+                pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale))
+                images.append(pixmap.tobytes("png"))
             return images
     except AppError:
         raise
