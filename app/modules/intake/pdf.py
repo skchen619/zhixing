@@ -1,20 +1,26 @@
-"""PDF 按页取文本：**双引擎**（pypdf 优先，PyMuPDF 兜底）。
+"""PDF 按页取文本：**双引擎**（pypdf 优先，PyMuPDF 兜底）+ 扫描件 OCR 回退。
 
-为什么这个顺序：
-- pypdf 会保留表格的「行」结构（`1 空腹血糖 5.0 mmol/L 3.9-6.1`），我们的行式抽取正则吃的就是这个；
+为什么引擎顺序是这样：
+- pypdf 会保留表格的「行」结构（`1 空腹血糖 5.0 mmol/L 3.9-6.1`），行式抽取正则吃的就是这个；
 - PyMuPDF 读坏 xref / 对象流更宽容，但**会把表格拆成每个单元格一行**，
   必须靠 `rules._merge_cell_rows` 再拼回去（会丢空的「提示」列，所以拼回逻辑按变长块处理）。
-所以：先 pypdf（结构优先），读不出文本再 PyMuPDF（容错优先）。两个都读不出 → 判失败转人工。
+所以：先 pypdf（结构优先），读不出文本再 PyMuPDF（容错优先）。
 
-为什么不做 OCR：扫描件（图片型 PDF）抽出来是空文本。我们的选择是**明确判失败并转人工**，
-而不是「假装读到了」——体检数据一旦编错，下游方案和引用链全部失真。
+扫描件（图片型 PDF）：两引擎都读不出文字。以前直接判 `PARSE_FAILED` 转人工；
+现在改为**只把没有文本层的页**渲染成图送 OCR（provider 见 `ocr.py`），
+文本型 PDF 一次都不调（成本红线）。页图只在内存里，不落盘（PII）。
+
+`PageText.source` 记录这页文本是 `text`（PDF 文本层）还是 `ocr`（机器识别），
+下游页面可以据此标记「OCR 识别，请重点核对」。
 """
 from __future__ import annotations
 
 import io
 from dataclasses import dataclass
 
+from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
+from app.modules.intake.ocr import BaseOCR
 
 
 @dataclass(slots=True)
@@ -23,6 +29,7 @@ class PageText:
 
     page_no: int
     text: str
+    source: str = "text"  # text = PDF 文本层；ocr = 扫描件识别
 
 
 def _extract_with_pymupdf(data: bytes) -> list[str] | None:
@@ -45,7 +52,7 @@ def _extract_with_pymupdf(data: bytes) -> list[str] | None:
 
 
 def _extract_with_pypdf(data: bytes) -> list[str] | None:
-    """pypdf 引擎（第二选择）。"""
+    """pypdf 引擎（第一选择）。"""
     from pypdf import PdfReader
 
     try:
@@ -69,8 +76,12 @@ def _extract_with_pypdf(data: bytes) -> list[str] | None:
     return texts or None
 
 
-def extract_pages(data: bytes) -> list[PageText]:
-    """把 PDF 拆成 [(页码, 文本)]。任何解析不了的情况都抛 PARSE_FAILED。"""
+def extract_text_pages(data: bytes) -> list[PageText]:
+    """只走文本层引擎，不做 OCR。全部没有文本时也正常返回（text 为空串），不抛错。
+
+    单独抽出来是给流水线的 `parse_pdf` 阶段用的：那一步只负责「解 PDF 结构」，
+    是否需要 OCR 由 `ocr` 阶段决定（这样失败能定位到「PDF 坏了」还是「OCR 挂了」）。
+    """
     if not data or not data.strip():
         raise AppError(ErrorCode.PARSE_FAILED, "上传文件为空，无法解析")
 
@@ -80,12 +91,71 @@ def extract_pages(data: bytes) -> list[PageText]:
         texts = _extract_with_pymupdf(data)
     if not texts:
         raise AppError(ErrorCode.PARSE_FAILED, "文件不是有效的 PDF，或页面结构已损坏")
+    return [PageText(page_no=index, text=text) for index, text in enumerate(texts, start=1)]
 
-    pages = [PageText(page_no=index, text=text) for index, text in enumerate(texts, start=1)]
+
+def render_page_images(data: bytes, page_nos: list[int], dpi: int | None = None) -> list[bytes]:
+    """把指定页（1-based）渲染成 PNG bytes，只给 OCR 用，不落盘。"""
+    try:
+        import pymupdf
+    except ImportError as exc:  # pragma: no cover - 依赖缺失路径
+        raise AppError(ErrorCode.OCR_UNAVAILABLE, "缺少 PyMuPDF，无法渲染扫描件页图；请重装依赖") from exc
+    try:
+        with pymupdf.open(stream=data, filetype="pdf") as doc:
+            images: list[bytes] = []
+            for page_no in page_nos:
+                if page_no < 1 or page_no > doc.page_count:
+                    raise AppError(ErrorCode.OCR_FAILED, f"要识别的页码越界：{page_no}")
+                images.append(doc[page_no - 1].get_pixmap(dpi=dpi or settings.ocr_dpi).tobytes("png"))
+            return images
+    except AppError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 渲染失败统一转业务错误
+        raise AppError(ErrorCode.OCR_FAILED, f"扫描件页图渲染失败：{type(exc).__name__}") from exc
+
+
+def extract_pages(data: bytes, *, ocr: BaseOCR | None = None) -> list[PageText]:
+    """把 PDF 拆成 [(页码, 文本, 来源)]。
+
+    - 有文本层：原逻辑，返回 source="text"；
+    - 存在没有文本层的页：
+        * `ocr is None`（未配置/被关闭）→ 抛 OCR_UNAVAILABLE，明确告诉用户「是扫描件、需要 OCR」；
+        * 页数超过 `ocr_max_pages` → 抛 OCR_PAGE_LIMIT（防止一次扫 80 页把成本/延迟打爆）；
+        * 否则只渲染这些空白页送 OCR，合并回文本，source="ocr"；
+    - OCR 后仍然一个字都没有 → OCR_EMPTY（绝不返回空档案）。
+    """
+    pages = extract_text_pages(data)
+    blank_pages = [page for page in pages if not page.text.strip()]
+    if not blank_pages:
+        return pages
+
+    if ocr is None:
+        raise AppError(
+            ErrorCode.OCR_UNAVAILABLE,
+            "这份 PDF 没有文本层（像是扫描件/拍照件），当前未启用 OCR；"
+            "请配置 DASHSCOPE_API_KEY 启用扫描件识别，或上传可复制文本的版本 / 转人工录入",
+            422,
+        )
+    if len(pages) > settings.ocr_max_pages:
+        raise AppError(
+            ErrorCode.OCR_PAGE_LIMIT,
+            f"扫描件共 {len(pages)} 页，超过自动 OCR 上限 {settings.ocr_max_pages} 页；请拆分后再上传",
+            422,
+        )
+
+    images = render_page_images(data, [page.page_no for page in blank_pages])
+    texts = ocr.recognize(images)
+    if len(texts) != len(blank_pages):  # pragma: no cover - provider 约定不满足
+        raise AppError(ErrorCode.OCR_FAILED, "OCR 返回的页数与送识别页数不一致")
+    for page, text in zip(blank_pages, texts):
+        page.text = text or ""
+        page.source = "ocr"
+
     if not any(page.text.strip() for page in pages):
         raise AppError(
-            ErrorCode.PARSE_FAILED,
-            "PDF 中未抽取到任何文本（可能是扫描件），请上传可复制文本的版本或转人工录入",
+            ErrorCode.OCR_EMPTY,
+            "OCR 没有识别出任何文字（图片可能过糊/倾斜/空白），请重拍或转人工录入",
+            422,
         )
     return pages
 
@@ -95,4 +165,4 @@ def pages_to_texts(pages: list[PageText]) -> list[str]:
     return [page.text for page in pages]
 
 
-__all__ = ["PageText", "extract_pages", "pages_to_texts"]
+__all__ = ["PageText", "extract_pages", "extract_text_pages", "render_page_images", "pages_to_texts"]

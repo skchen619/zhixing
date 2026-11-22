@@ -28,6 +28,11 @@ class ErrorCode:
     PARSE_FAILED = "PARSE_FAILED"
     EXTRACTION_FAILED = "EXTRACTION_FAILED"
     LOW_CONFIDENCE = "LOW_CONFIDENCE"
+    # 扫描件 OCR
+    OCR_UNAVAILABLE = "OCR_UNAVAILABLE"   # 未启用/没 Key，扫描件无法识别
+    OCR_FAILED = "OCR_FAILED"             # 调用失败（网络/供应商/渲染）
+    OCR_EMPTY = "OCR_EMPTY"               # 识别成功但一个字都没有
+    OCR_PAGE_LIMIT = "OCR_PAGE_LIMIT"     # 页数超过自动识别上限
     # 检索 / 生成
     NO_EVIDENCE = "NO_EVIDENCE"
     CITATION_INVALID = "CITATION_INVALID"
