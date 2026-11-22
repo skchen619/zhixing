@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pypdf>=4.2", "fpdf2>=2.7"]
+dev = ["pytest>=8", "pypdf>=4.2", "fpdf2>=2.7", "pillow>=10"]
 pg = ["psycopg[binary]>=3.1", "pgvector>=0.2"]
 queue = ["celery>=5.3", "redis>=5"]
 

@@ -33,9 +33,27 @@
         <div>
           <strong>这份报告还没有可核对的抽取结果</strong><br>
           <span class="small">
-            常见原因：PDF 是扫描件（无可复制文本）、文件损坏，或解析阶段抛错。
-            看下方 job 的错误码；也可以换一份可复制文本的 PDF 重传。
+            常见原因：扫描件未启用 OCR、OCR 识别失败/为空、页数超限、PDF 损坏，或解析阶段抛错。
+            错误码与处理建议见下方；补好配置后重新上传同一文件即可重试。
           </span>
+          {% if detail.job %}
+          <div class="small" style="margin-top:8px">
+            job <span class="mono">{{ detail.job.id | short(8) }}</span> ·
+            <span class="badge {{ st('job', detail.job.status).cls }}">{{ st('job', detail.job.status).text }}</span>
+            {% if detail.job.error_code %} · 错误码 <span class="mono">{{ detail.job.error_code }}</span>{% endif %}
+          </div>
+          {% if error_hint %}
+          <div class="small" style="margin-top:4px; color:#7d2b2b">建议：{{ error_hint }}</div>
+          {% endif %}
+          <div class="stage-chips" style="margin-top:8px">
+            {% for stage in detail.job.stages %}
+            <span class="stage-chip {{ 'done' if stage.status == 'succeeded' else ('running' if stage.status == 'running' else ('failed' if stage.status == 'failed' else '')) }}">
+              {{ loop.index }}. {{ stage.name }}
+              <span class="badge {{ st('stage', stage.status).cls }}">{{ st('stage', stage.status).text }}</span>
+            </span>
+            {% endfor %}
+          </div>
+          {% endif %}
         </div>
       </div>
     </div>

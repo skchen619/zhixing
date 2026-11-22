@@ -84,7 +84,7 @@ python scripts/eval_citation.py --dataset data/eval/base --limit 5  # 端到端�
 python scripts/eval_external.py  # 外部版式巡检（默认跑课程包 15 份别的报告，验证不是只认自家格式）
 python scripts/cost_report.py    # 成本/延迟报表（按任务类型聚合 ai_trace）
 python scripts/smoke_e2e.py      # 一条命令跑通「上传→门禁→检索→方案→签发→评测」
-pytest -q                        # 全部测试（50 个，离线可跑）
+pytest -q                        # 全部测试（87 个，离线可跑）
 ```
 
 ## 实测基线（`LLM_PROVIDER=qwen`，qwen-plus + text-embedding-v3，20 条评测用例）
@@ -203,7 +203,7 @@ docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUC
 - 前端是服务端渲染 + 原生 JS（零构建），列表没有分页/搜索框，只做了 6 个核心页面；换 Vue 时只替换 `templates/` 与 `static/`；
 - 向量检索在 SQLite 下是 Python 余弦（够评测用），PostgreSQL + pgvector 的 HNSW 索引在迁移里已建，但需要真 PG 才生效；
 - 抽取支持「行式排版」「竖排表格」「扫描件 OCR」三类版式（外部 15 份实测 **15/15** 可自动解析：13 份文本 + 2 份扫描件）；
-  扫描件走 `qwen-vl-ocr`（150dpi、单文件 ≤20 页），**页图只在内存不落盘**；识别失败明确报
+  扫描件走 `qwen-vl-ocr`（150dpi、单次待识别 ≤20 页），**页图只在内存不落盘**；识别失败明确报
   `OCR_UNAVAILABLE / OCR_FAILED / OCR_EMPTY / OCR_PAGE_LIMIT` 转人工，不做假 OCR；
 - `task_mode=celery` 的异步执行路径只留了开关，未实现 worker（骨架期默认 inline 同步执行，方便本地调试）；
 - 未做等保、未接 HIS/体检系统真实接口（`external_id` / `field_mapping` 的数据结构已预留）。

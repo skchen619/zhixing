@@ -37,7 +37,6 @@ class Settings(BaseSettings):
     # OCR（扫描件接入）。provider: auto（有 Key 即用 qwen）| qwen | fake | off
     ocr_provider: str = "auto"
     ocr_model: str = "qwen-vl-ocr"
-    ocr_fallback_model: str = "qwen-vl-max"
     ocr_max_pages: int = 20
     ocr_dpi: int = 150  # 150 已够规则抽取；200 时单页延迟 14s、tokens 翻倍（T0 实测）
     ocr_price_per_page: float = 0.01  # 仅用于成本记账；供应商调价改这里

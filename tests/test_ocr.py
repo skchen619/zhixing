@@ -287,7 +287,7 @@ def test_web_report_page_marks_ocr(client, monkeypatch):
     assert page.status_code == 200
     assert "OCR" in page.text, "详情页必须标注 OCR 来源"
     assert "识别" in page.text
-    assert "1 页" in page.text, "要显示 OCR 页数，便于核对"
+    assert "OCR 识别 1 页" in page.text, "要显示 OCR 页数，且不能被页头的 report.page_count 蒙混过去"
 
 # --------------------------------------------------------------------------- #
 # T7：同一扫描件二次上传不重复 OCR（幂等 + 成本）
@@ -311,3 +311,150 @@ def test_same_scanned_file_is_idempotent_and_not_re_ocr(db, org_id, monkeypatch)
         select(AiTrace).where(AiTrace.task_type == "ocr_page", AiTrace.related_id == first.id)
     ).all()
     assert len(traces) == 1
+
+# --------------------------------------------------------------------------- #
+# T9：独立审查（raw-ocr.md）修复的回归测试
+# --------------------------------------------------------------------------- #
+def text_pages_pdf() -> bytes:
+    """3 页纯文本 + 1 页图片：用来验证「页数上限只算待 OCR 的空白页」。"""
+    import pymupdf
+
+    doc = pymupdf.open()
+    for index in range(3):
+        page = doc.new_page()
+        page.insert_text((50, 80), f"TEXT PAGE {index + 1}", fontsize=14)
+    page = doc.new_page()
+    page.insert_image(page.rect, stream=report_png(REPORT_TEXT))
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def test_page_limit_counts_blank_pages_not_total(monkeypatch):
+    """4 页里只有 1 页要 OCR，上限 1 页必须放行；超过「待识别页数」才拒。"""
+    monkeypatch.setattr(settings, "ocr_max_pages", 1)
+    stub = _StubOCR()
+    pages = extract_pages(text_pages_pdf(), ocr=stub)
+    assert len(pages) == 4
+    assert stub.received == [1], "只应把 1 页空白页送去 OCR，上限也应按待识别页数算"
+
+
+def test_mixed_pdf_with_blank_page_works_when_ocr_off():
+    """关掉 OCR（ocr=None）时，混合件要回到改动前行为：有文本页就成功，空白页留空。"""
+    pages = extract_pages(mixed_pdf(), ocr=None)
+    assert len(pages) == 2
+    assert "PAGE 1 TEXT LAYER" in pages[0].text
+    assert pages[1].text == "", "空白页保留为空串，不因为 OCR 关闭而整份失败"
+
+
+def test_ocr_non_app_error_maps_to_ocr_failed():
+    class _BoomOCR:
+        provider = "boom"
+        model = "boom-ocr"
+
+        def recognize(self, png_pages):
+            raise ValueError("非 AppError 的底层异常")
+
+    with pytest.raises(Exception) as excinfo:
+        extract_pages(image_only_pdf(unique_text()), ocr=_BoomOCR())
+    assert getattr(excinfo.value, "code", None) == ErrorCode.OCR_FAILED
+
+
+def test_ocr_retries_each_page_once():
+    class _FlakyOCR:
+        provider = "flaky"
+        model = "flaky-ocr"
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def recognize(self, png_pages):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("第一次失败")
+            return [REPORT_TEXT]
+
+    flaky = _FlakyOCR()
+    pages = extract_pages(image_only_pdf(unique_text()), ocr=flaky)
+    assert "空腹血糖" in pages[0].text
+    assert flaky.calls == 2, "单页失败要重试一次再放弃"
+
+
+def test_ocr_prompt_is_official_sentence():
+    """prompt 是被 T0 实测锁定的：换成自然语言指令会让模型只返回坐标。"""
+    from app.modules.intake.ocr import OCR_PROMPT
+
+    assert OCR_PROMPT == "Read all the text in the image."
+
+
+def test_failed_ocr_report_page_shows_error_hint(client, db, org_id, monkeypatch):
+    """OCR 失败页必须显示错误码与可操作建议（当前失败分支里 job/error_hint 不可达）。"""
+    from app.core.errors import AppError
+    from app.modules.intake import pipeline, service
+
+    monkeypatch.setattr(pipeline, "get_ocr", lambda: None)
+    with pytest.raises(AppError):
+        service.create_report(db, org_id=org_id, customer_id=None, filename="scan.pdf",
+                              data=image_only_pdf(unique_text()), report_date=None)
+    db.rollback()
+    from app.models.intake import ExamReport
+
+    report = db.scalar(select(ExamReport).order_by(ExamReport.created_at.desc()).limit(1))
+    assert report is not None and report.error_code == ErrorCode.OCR_UNAVAILABLE
+
+    page = client.get(f"/reports/{report.id}")
+    assert page.status_code == 200
+    assert "OCR_UNAVAILABLE" in page.text, "失败页要能看见错误码"
+    assert "尚未启用 OCR" in page.text or "DASHSCOPE_API_KEY" in page.text, "失败页要给人话建议"
+    assert "ocr" in page.text, "阶段进度也要渲染（失败发生在 extract 之前）"
+
+
+def test_ocr_failure_records_error_trace(db, org_id, monkeypatch):
+    """OCR 调用失败也要落一条 error trace：已经发生的调用不能不计账。"""
+    from app.core.errors import AppError
+    from app.models.ops import AiTrace
+    from app.modules.intake import pipeline, service
+
+    class _AlwaysFail:
+        provider = "qwen"
+        model = "qwen-vl-ocr"
+
+        def recognize(self, png_pages):
+            raise AppError(ErrorCode.OCR_FAILED, "模拟供应商 503", 503)
+
+    monkeypatch.setattr(pipeline, "get_ocr", lambda: _AlwaysFail())
+    with pytest.raises(AppError):
+        service.create_report(db, org_id=org_id, customer_id=None, filename="scan.pdf",
+                              data=image_only_pdf(unique_text()), report_date=None)
+    db.rollback()
+    from app.models.intake import ExamReport
+
+    report = db.scalar(select(ExamReport).order_by(ExamReport.created_at.desc()).limit(1))
+    traces = db.scalars(
+        select(AiTrace).where(AiTrace.task_type == "ocr_page", AiTrace.related_id == report.id)
+    ).all()
+    assert traces, "失败的 OCR 调用也要有 ai_trace（不能静默花钱）"
+    assert any(trace.status == "error" for trace in traces)
+    assert any(trace.error_code == ErrorCode.OCR_FAILED for trace in traces)
+
+
+def test_failed_ocr_report_can_be_reparsed(db, org_id, monkeypatch):
+    """OCR 失败后（例如补配了 Key）重传同一文件必须能重跑，而不是永远命中失败的幂等记录。"""
+    from app.core.errors import AppError
+    from app.modules.intake import pipeline, service
+    from app.modules.intake.ocr import FakeOCR
+
+    data = image_only_pdf(unique_text())
+    monkeypatch.setattr(pipeline, "get_ocr", lambda: None)
+    with pytest.raises(AppError):
+        service.create_report(db, org_id=org_id, customer_id=None, filename="scan.pdf", data=data, report_date=None)
+    db.rollback()
+
+    fake = FakeOCR([REPORT_TEXT])
+    monkeypatch.setattr(pipeline, "get_ocr", lambda: fake)
+    report, job, created = service.create_report(db, org_id=org_id, customer_id=None, filename="scan.pdf",
+                                                data=data, report_date=None)
+    db.commit()
+    assert created is False
+    assert report.status == "extracted", "补配 OCR 后重传同文件应触发重跑并成功"
+    assert fake.calls == 1

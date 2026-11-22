@@ -103,7 +103,36 @@ def parse_report_job(db: Session, job: Job) -> None:
             )
         storage = get_storage()
         data = storage.read_bytes(report.file_key)
-        pages = extract_pages(data, ocr=ocr)  # 只把空白页渲染成图送去识别
+        try:
+            pages = extract_pages(data, ocr=ocr)  # 只把空白页渲染成图送去识别
+        except AppError as exc:
+            # 失败也要记账：OCR 是付费调用，已经发生的消耗不能因为失败就从成本看板消失。
+            usage = getattr(ocr, "last_usage", None) or {}
+            record_trace(
+                db,
+                LLMResult(
+                    text="",
+                    provider=getattr(ocr, "provider", "ocr"),
+                    model=getattr(ocr, "model", ""),
+                    input_tokens=int(usage.get("tokens") or 0),
+                    output_tokens=0,
+                    cost_cny=round(float(usage.get("cost_cny") or 0.0), 6),
+                    latency_ms=int(usage.get("latency_ms") or 0),
+                ),
+                task_type="ocr_page",
+                org_id=job.org_id,
+                related_type="exam_report",
+                related_id=report.id,
+                status="error",
+                error_code=getattr(exc, "code", ErrorCode.OCR_FAILED),
+            )
+            # 先提交 trace 再抛出：run_stages 的失败路径会 rollback，未提交的 trace 会被一起回滚掉，
+            # 那样「失败的 OCR 调用」就悄悄不计账了。
+            try:
+                db.commit()
+            except Exception:  # noqa: BLE001 - 记账失败不能掩盖原始 OCR 异常
+                db.rollback()
+            raise
         raw_key = storage.save_bytes(
             json.dumps(
                 {"pages": [{"page_no": p.page_no, "text": p.text, "source": p.source} for p in pages]},
@@ -114,6 +143,13 @@ def parse_report_job(db: Session, job: Job) -> None:
         )
         report.page_count = len(pages)
         report.raw_text_key = raw_key
+        if parse_stage is not None:
+            # 同步 checkpoint 里的 raw_text_key：否则任何直接读 parse checkpoint 的消费方会拿到 OCR 前的旧文本
+            parse_stage.checkpoint_json = {
+                **(parse_stage.checkpoint_json or {}),
+                "raw_text_key": raw_key,
+                "pages": len(pages),
+            }
 
         # 每页一条 ai_trace：成本按 provider 给的用量；fake/拿不到用量时按配置单价保守估算，
         # 宁可低估也不编数字（真实成本以 tokens 为准）。

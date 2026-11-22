@@ -241,7 +241,8 @@ def test_http_upload_and_detail(client, make_report_pdf):
     body = response.json()
     assert body["created"] is True
     assert body["job"]["status"] == "succeeded"
-    # 4 段：ocr 阶段是 OCR 接入后新增的，文本 PDF 会标记 skipped 但仍占位（前端统一渲染进度）\n    assert [stage["name"] for stage in body["job"]["stages"]] == ["parse_pdf", "ocr", "extract", "validate"]
+    # 4 段：ocr 阶段是 OCR 接入后新增的，文本 PDF 会标记 skipped 但仍占位（前端统一渲染进度）
+    assert [stage["name"] for stage in body["job"]["stages"]] == ["parse_pdf", "ocr", "extract", "validate"]
 
     detail = client.get(f"/api/v1/intake/reports/{body['report_id']}")
     assert detail.status_code == 200

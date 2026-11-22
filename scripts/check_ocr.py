@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -25,10 +26,13 @@ if hasattr(sys.stdout, "reconfigure"):
 
 import httpx  # noqa: E402
 
-from app.core.config import settings  # noqa: E402
+from app.core.config import settings
+from app.modules.intake.ocr import OCR_PROMPT  # noqa: E402
 
 DEFAULT_PDF = Path(r"F:\health-os-simple\offline-deploy\用户体检报告用例\05_陈星澈_体检报告_合成测试.pdf")
-PROMPT = "请逐行转写这张体检报告图片中的全部文字，保持原有顺序和换行；不要总结、不要补全、不要解释。"
+# 必须与生产代码同一个 prompt：换掉它会让 qwen-vl-ocr 只返回坐标（T0 实测），
+# 预检就变成「假阳性」——明明没识别出文字却打印可用。
+PROMPT = OCR_PROMPT
 
 
 def render_page_png(pdf: bytes, page_index: int = 0, dpi: int = 200) -> bytes:
@@ -84,7 +88,7 @@ def main() -> int:
     parser.add_argument("--pdf", type=Path, default=DEFAULT_PDF)
     parser.add_argument("--page", type=int, default=1, help="取第几页（1-based）")
     parser.add_argument("--dpi", type=int, default=settings.ocr_dpi)
-    parser.add_argument("--all", action="store_true", help="主模型失败后继续试 fallback 模型")
+    parser.add_argument("--all", action="store_true", help="保留参数兼容；当前不再尝试 qwen-vl-max（T0 实测该模型 404）")
     args = parser.parse_args()
 
     if not settings.dashscope_api_key:
@@ -102,8 +106,6 @@ def main() -> int:
     print(f"endpoint: {settings.dashscope_base_url}/chat/completions")
 
     models = [settings.ocr_model]
-    if args.all and settings.ocr_fallback_model not in models:
-        models.append(settings.ocr_fallback_model)
 
     results = []
     for model in models:
@@ -112,23 +114,28 @@ def main() -> int:
         results.append((model, result))
         if result["ok"]:
             text = result["text"]
-            print(f"✓ 成功 · 延迟 {result['latency_ms']}ms · 识别 {len(text)} 字 · usage={result.get('usage')}")
+            print(f"✓ HTTP 成功 · 延迟 {result['latency_ms']}ms · 识别 {len(text)} 字 · usage={result.get('usage')}")
             preview = "\n".join(text.splitlines()[:8])
             print("--- 前 8 行 ---")
             print(preview)
-            # 简单质量信号：能否认出体检报告里的典型词
+            han = len(re.findall(r"[\u4e00-\u9fff]", text))
+            print(f"  汉字数: {han}")
+            if han == 0:
+                print("✗ 识别结果里没有汉字 —— 大概率 prompt 被改坏（qwen-vl-ocr 会只返回坐标），"
+                      "或这张图不是中文报告；不算可用。")
+                return 1
             for keyword in ("体检", "姓名", "血糖", "参考"):
                 print(f"  含「{keyword}」: {'✓' if keyword in text else '✗'}")
-            print("\n结论：可用。把 OCR_MODEL 设为", model, "（默认 ocr_provider=auto 会用它）")
+            print("\n结论：可用。OCR_MODEL =", model, "（默认 OCR_PROVIDER=auto 会用它）")
             return 0
         print(f"✗ 失败 status={result['status']} 延迟 {result['latency_ms']}ms")
         print(f"  {result['error']}")
 
-    print("\n结论：当前模型都不可用。可选回退（按优先级）：")
-    print("  1) 改 OCR_MODEL=qwen-vl-max 重试（多模态通用模型，通常已开通）")
-    print("  2) 换百度 OCR（需要新 Key，改 ocr.py 里新增一个 provider）")
-    print("  3) 本地 RapidOCR（离线演示，装 onnxruntime，约 200MB）")
-    print("  4) OCR_PROVIDER=off：回到「扫描件判失败转人工」的现状")
+    print("\n结论：当前模型不可用。可选回退（按优先级）：")
+    print("  1) 换百度 OCR（需要新 Key，在 app/modules/intake/ocr.py 里加一个 provider）")
+    print("  2) 本地 RapidOCR（离线演示，装 onnxruntime + rapidocr，约 200MB）")
+    print("  3) 设 OCR_PROVIDER=off：回到「扫描件判失败转人工」的现状")
+    print("  注：qwen-vl-max / qwen-vl-plus 在本账号是 404（T0 实测），不要在这条路上浪费时间。")
     return 1
 
 

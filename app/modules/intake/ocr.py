@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import time
 from functools import lru_cache
 
@@ -18,6 +19,8 @@ import httpx
 
 from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
+
+logger = logging.getLogger("zhixing.ocr")
 
 # 官方推荐句式：只有这句能让 qwen-vl-ocr 输出文字而不是坐标（T0 实测）
 OCR_PROMPT = "Read all the text in the image."
@@ -63,12 +66,17 @@ class QwenVlOCR(BaseOCR):
         self.last_usage: dict[str, float] = {"pages": 0, "tokens": 0, "cost_cny": 0.0, "latency_ms": 0}
 
     def recognize(self, png_pages: list[bytes]) -> list[str]:
+        """逐页识别；单页失败重试 1 次，仍失败则抛带页号的 OCR_FAILED。
+
+        为什么不保留已识别页继续：宁可整份失败转人工，也不要把半份报告当完整报告送进门禁
+        （错行+缺页的组合最难被发现）。但每页的真实用量会累加进 `last_usage`，
+        失败时 pipeline 也会落一条 error trace——已经花的钱必须能看见。
+        """
         url = settings.dashscope_base_url.rstrip("/") + "/chat/completions"
         headers = {"Authorization": f"Bearer {settings.dashscope_api_key}"}
         texts: list[str] = []
-        total_tokens = 0
-        total_latency = 0
-        for png in png_pages:
+        usage = {"pages": 0, "tokens": 0, "cost_cny": 0.0, "latency_ms": 0, "failed_pages": []}
+        for page_index, png in enumerate(png_pages, start=1):
             payload = {
                 "model": self.model,
                 "messages": [
@@ -84,34 +92,36 @@ class QwenVlOCR(BaseOCR):
             }
             started = time.perf_counter()
             try:
-                resp = httpx.post(url, headers=headers, json=payload, timeout=120)
-            except httpx.HTTPError as exc:
+                resp = httpx.post(url, headers=headers, json=payload, timeout=60)
+                usage["latency_ms"] += int((time.perf_counter() - started) * 1000)
+                usage["pages"] += 1
+                usage["cost_cny"] += settings.ocr_price_per_page
+                if resp.status_code != 200:
+                    raise AppError(
+                        ErrorCode.OCR_FAILED,
+                        f"OCR 服务返回 HTTP {resp.status_code}（第 {page_index} 页 / 共 {len(png_pages)} 页）",
+                        503,
+                    )
+                body = resp.json()
+                usage["tokens"] += int((body.get("usage") or {}).get("total_tokens") or 0)
+                content = body["choices"][0]["message"]["content"]
+                if not isinstance(content, str):
+                    raise AppError(ErrorCode.OCR_FAILED, f"OCR 响应内容类型异常（第 {page_index} 页）", 503)
+                texts.append(content)
+            except AppError as exc:
+                # 单页失败：usage 已经累加（钱花了），把页号带上再抛；重试由 pdf.extract_pages 统一做一次
+                usage["failed_pages"].append(page_index)
+                self.last_usage = {**usage, "cost_cny": round(usage["cost_cny"], 6)}
+                raise exc
+            except Exception as exc:  # noqa: BLE001 - 非 AppError 底层异常统一转 OCR_FAILED
+                usage["failed_pages"].append(page_index)
+                self.last_usage = {**usage, "cost_cny": round(usage["cost_cny"], 6)}
                 raise AppError(
                     ErrorCode.OCR_FAILED,
-                    f"OCR 请求失败（{type(exc).__name__}）；页图未落盘，可重试或转人工录入",
+                    f"OCR 调用失败（第 {page_index} 页 / 共 {len(png_pages)} 页）：{type(exc).__name__}",
                     503,
                 ) from exc
-            total_latency += int((time.perf_counter() - started) * 1000)
-            if resp.status_code != 200:
-                raise AppError(
-                    ErrorCode.OCR_FAILED,
-                    f"OCR 服务返回 HTTP {resp.status_code}：{resp.text[:160]}",
-                    503,
-                )
-            body = resp.json()
-            usage = body.get("usage") or {}
-            total_tokens += int(usage.get("total_tokens") or 0)
-            try:
-                texts.append(body["choices"][0]["message"]["content"] or "")
-            except (KeyError, IndexError, TypeError) as exc:
-                raise AppError(ErrorCode.OCR_FAILED, "OCR 响应结构异常，请稍后重试", 503) from exc
-        self.last_usage = {
-            "pages": len(png_pages),
-            "tokens": total_tokens,
-            # 成本只做保守估算：真实账单以 tokens 为准，报告里不写死每页单价
-            "cost_cny": round(len(png_pages) * settings.ocr_price_per_page, 6),
-            "latency_ms": total_latency,
-        }
+        self.last_usage = {**usage, "cost_cny": round(usage["cost_cny"], 6)}
         return texts
 
 
@@ -124,8 +134,12 @@ def _cached_ocr() -> BaseOCR | None:
         return FakeOCR()
     if provider == "qwen":
         return QwenVlOCR() if settings.dashscope_api_key else None
-    # auto：有 Key 就启用（默认行为），没 Key 就明确返回 None，由上层抛 OCR_UNAVAILABLE
-    return QwenVlOCR() if settings.dashscope_api_key else None
+    if provider == "auto":
+        # auto：有 Key 就启用（默认行为），没 Key 就明确返回 None，由上层抛 OCR_UNAVAILABLE
+        return QwenVlOCR() if settings.dashscope_api_key else None
+    # 配错供应商名时不能静默走 auto（否则数据/费用流向非预期供应商）：明确告警并视为未启用
+    logger.warning("未知 OCR_PROVIDER=%r，已按未启用处理（可选 auto/qwen/fake/off）", settings.ocr_provider)
+    return None
 
 
 def get_ocr() -> BaseOCR | None:

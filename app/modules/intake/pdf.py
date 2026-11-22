@@ -130,21 +130,45 @@ def extract_pages(data: bytes, *, ocr: BaseOCR | None = None) -> list[PageText]:
         return pages
 
     if ocr is None:
+        # OCR 关闭时只有「整份都没有文本层」才判失败；混合件保持改动前的行为——
+        # 有文本页就照常抽取，空白页留空（否则一份带封面/签章图片页的文本报告会从成功变失败）。
+        if any(page.text.strip() for page in pages):
+            return pages
         raise AppError(
             ErrorCode.OCR_UNAVAILABLE,
             "这份 PDF 没有文本层（像是扫描件/拍照件），当前未启用 OCR；"
             "请配置 DASHSCOPE_API_KEY 启用扫描件识别，或上传可复制文本的版本 / 转人工录入",
             422,
         )
-    if len(pages) > settings.ocr_max_pages:
+    # 上限按「待 OCR 的页数」算，而不是文件总页数：只识别 1 页附件的 25 页报告不该被整份拒收
+    if len(blank_pages) > settings.ocr_max_pages:
         raise AppError(
             ErrorCode.OCR_PAGE_LIMIT,
-            f"扫描件共 {len(pages)} 页，超过自动 OCR 上限 {settings.ocr_max_pages} 页；请拆分后再上传",
+            f"这份 PDF 有 {len(blank_pages)} 页需要 OCR，超过自动识别上限 "
+            f"{settings.ocr_max_pages} 页；请拆分后再上传",
             422,
         )
 
     images = render_page_images(data, [page.page_no for page in blank_pages])
-    texts = ocr.recognize(images)
+    # 一次重试放在这里（而不是 provider 内部）：
+    # 1) 任何 provider 都自动获得「偶发网络抖动重试一次」的行为，换供应商不用重写；
+    # 2) 只重试一次，避免 provider 自带重试时叠成 4 次调用。
+    last_error: Exception | None = None
+    texts: list[str] | None = None
+    for _attempt in range(2):
+        try:
+            texts = ocr.recognize(images)
+            break
+        except AppError as exc:
+            last_error = exc
+        except Exception as exc:  # noqa: BLE001 - provider 底层异常统一转成 OCR_FAILED
+            last_error = AppError(
+                ErrorCode.OCR_FAILED,
+                f"OCR 调用失败：{type(exc).__name__}（页图未落盘，可重试或转人工）",
+                503,
+            )
+    if texts is None:
+        raise last_error  # type: ignore[misc]
     if len(texts) != len(blank_pages):  # pragma: no cover - provider 约定不满足
         raise AppError(ErrorCode.OCR_FAILED, "OCR 返回的页数与送识别页数不一致")
     for page, text in zip(blank_pages, texts):

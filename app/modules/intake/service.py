@@ -44,6 +44,14 @@ from app.modules.intake.pipeline import AUTO_CUSTOMER_NOTE, MIN_METRICS, parse_r
 # 门禁1允许人工修的基础信息字段（白名单，防止顺手改掉 org/customer 之类）
 ALLOWED_BASIC_PATCH = frozenset({"name", "gender", "birth_date", "report_date", "phone_masked"})
 GENDER_VALUES = frozenset({"male", "female", "unknown"})
+# 这些失败与「环境/网络/输入」有关，重传同一文件允许就地重跑失败的解析阶段
+# （OCR 是网络依赖，抖动概率高于旧的纯本地解析；否则用户会对着「重试」文案反复上传却永远拿到同一份失败记录）
+RETRYABLE_ERROR_CODES = frozenset({
+    ErrorCode.OCR_UNAVAILABLE,
+    ErrorCode.OCR_FAILED,
+    ErrorCode.OCR_EMPTY,
+    ErrorCode.PARSE_FAILED,
+})
 JOB_DONE_STATUSES = frozenset({"succeeded", "skipped"})
 
 
@@ -75,7 +83,17 @@ def create_report(
     existing = _find_report_by_sha(db, org_id, sha256)
     if existing is not None:
         job = db.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
-        return existing, job if job is not None else _find_job(db, existing), False
+        job = job if job is not None else _find_job(db, existing)
+        # OCR 是网络依赖，失败概率高于旧的纯本地解析；幂等命中一份 failed 报告时，
+        # 如果失败原因是可重试的（未启用 OCR / 调用失败 / 识别为空），就地把失败阶段重跑一遍，
+        # 而不是让用户对着「重新上传重试」的文案反复上传却永远拿到同一份失败记录。
+        if existing.status == REPORT_FAILED and existing.error_code in RETRYABLE_ERROR_CODES and job is not None:
+            if settings.task_mode == "inline":
+                parse_report_job(db, job)
+                db.commit()
+                db.refresh(existing)
+            return existing, job, False
+        return existing, job, False
 
     storage = get_storage()
     file_key = storage.save_bytes(data, prefix="reports", filename=filename or "report.pdf")
