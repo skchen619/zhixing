@@ -1,4 +1,4 @@
-"""报告解析流水线：parse_pdf → extract → validate，全部走 job/stage 骨架。
+"""报告解析流水线：parse_pdf → ocr → extract → validate，全部走 job/stage 骨架。
 
 为什么拆三段而不是一个大函数：
 - 每段产物落 checkpoint（页数/原始文本 key/修订 id），断点续跑时不必重复解 PDF、重复调模型；
@@ -15,9 +15,12 @@ import json
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
 from app.core.jobs import ensure_stages, run_stages
+from app.core.trace import record_trace
 from app.core.storage import get_storage
+from app.llm.base import LLMResult
 from app.models.domain import Customer
 from app.models.intake import (
     REPORT_EXTRACTED,
@@ -32,9 +35,10 @@ from app.models.intake import (
 from app.models.ops import Job, JobStage
 from app.modules.intake import rules
 from app.modules.intake.extractor import extract_from_text, load_spec_map
-from app.modules.intake.pdf import extract_pages
+from app.modules.intake.ocr import get_ocr
+from app.modules.intake.pdf import extract_pages, extract_text_pages
 
-STAGE_NAMES = ["parse_pdf", "extract", "validate"]
+STAGE_NAMES = ["parse_pdf", "ocr", "extract", "validate"]
 
 # 抽取结果至少要覆盖这么多项才算「解析成功」；否则转人工。
 # 5 是演示口径下的经验值：一份常规体检报告至少含血常规/血脂/血糖中的 5 项，
@@ -60,11 +64,12 @@ def parse_report_job(db: Session, job: Job) -> None:
         report.status = REPORT_PARSING
         storage = get_storage()
         data = storage.read_bytes(report.file_key)
-        pages = extract_pages(data)
+        # 这一步只解 PDF 结构，不做 OCR（OCR 是下一阶段的事，失败能分开定位）
+        pages = extract_text_pages(data)
         # 原始文本落存储而不是塞 checkpoint：checkpoint 会被接口读出来展示，塞全文太大
         raw_key = storage.save_bytes(
             json.dumps(
-                {"pages": [{"page_no": p.page_no, "text": p.text} for p in pages]},
+                {"pages": [{"page_no": p.page_no, "text": p.text, "source": p.source} for p in pages]},
                 ensure_ascii=False,
             ).encode("utf-8"),
             prefix="rawtext",
@@ -72,7 +77,74 @@ def parse_report_job(db: Session, job: Job) -> None:
         )
         report.page_count = len(pages)
         report.raw_text_key = raw_key
-        return {"pages": len(pages), "raw_text_key": raw_key}
+        blank_pages = [p.page_no for p in pages if not p.text.strip()]
+        return {"pages": len(pages), "raw_text_key": raw_key, "blank_pages": blank_pages}
+
+    def handle_ocr(job: Job, stage: JobStage) -> dict:
+        """对没有文本层的页做 OCR；全是文本页时直接跳过（零模型调用）。
+
+        为什么成功后要把 rawtext 重新写一遍、而不是就地改文件：
+        存储是内容寻址/不可变风格，重写一个新 key 更安全；extract 阶段读 checkpoint 里的新 key。
+        """
+        parse_stage = db.scalar(
+            select(JobStage).where(JobStage.job_id == job.id, JobStage.name == "parse_pdf")
+        )
+        parse_checkpoint = (parse_stage.checkpoint_json or {}) if parse_stage else {}
+        blank_pages = list(parse_checkpoint.get("blank_pages") or [])
+        if not blank_pages:
+            return {"ocr_pages": 0, "skipped": True}
+
+        ocr = get_ocr()
+        if ocr is None:
+            raise AppError(
+                ErrorCode.OCR_UNAVAILABLE,
+                "这份报告是扫描件（没有文本层），当前未启用 OCR；请配置 DASHSCOPE_API_KEY 后重试，或转人工录入",
+                422,
+            )
+        storage = get_storage()
+        data = storage.read_bytes(report.file_key)
+        pages = extract_pages(data, ocr=ocr)  # 只把空白页渲染成图送去识别
+        raw_key = storage.save_bytes(
+            json.dumps(
+                {"pages": [{"page_no": p.page_no, "text": p.text, "source": p.source} for p in pages]},
+                ensure_ascii=False,
+            ).encode("utf-8"),
+            prefix="rawtext",
+            filename=f"{report.id}.json",
+        )
+        report.page_count = len(pages)
+        report.raw_text_key = raw_key
+
+        # 每页一条 ai_trace：成本按 provider 给的用量；fake/拿不到用量时按配置单价保守估算，
+        # 宁可低估也不编数字（真实成本以 tokens 为准）。
+        usage = getattr(ocr, "last_usage", None) or {}
+        page_count = len(blank_pages)
+        total_cost = float(usage.get("cost_cny") or 0.0) or page_count * settings.ocr_price_per_page
+        total_tokens = int(usage.get("tokens") or 0)
+        total_latency = int(usage.get("latency_ms") or 0)
+        for page_no in blank_pages:
+            record_trace(
+                db,
+                LLMResult(
+                    text="",
+                    provider=getattr(ocr, "provider", "ocr"),
+                    model=getattr(ocr, "model", ""),
+                    input_tokens=total_tokens // max(page_count, 1),
+                    output_tokens=0,
+                    cost_cny=round(total_cost / max(page_count, 1), 6),
+                    latency_ms=total_latency // max(page_count, 1),
+                ),
+                task_type="ocr_page",
+                org_id=job.org_id,
+                related_type="exam_report",
+                related_id=report.id,
+            )
+        return {
+            "ocr_pages": page_count,
+            "ocr_chars": sum(len(p.text) for p in pages if p.source == "ocr"),
+            "provider": getattr(ocr, "provider", ""),
+            "model": getattr(ocr, "model", ""),
+        }
 
     def handle_extract(job: Job, stage: JobStage) -> dict:
         # 断点续跑：读上一步 parse_pdf 的 checkpoint，而不是重新解一遍 PDF
@@ -172,6 +244,7 @@ def parse_report_job(db: Session, job: Job) -> None:
             job,
             {
                 "parse_pdf": handle_parse_pdf,
+                "ocr": handle_ocr,
                 "extract": handle_extract,
                 "validate": handle_validate,
             },
@@ -187,9 +260,16 @@ def parse_report_job(db: Session, job: Job) -> None:
 
 
 def _load_pages(report: ExamReport, parse_stage: JobStage | None) -> list[str]:
-    """优先用 parse_pdf 阶段的 checkpoint（断点续跑），否则回落报告上的 raw_text_key。"""
-    key = ((parse_stage.checkpoint_json or {}).get("raw_text_key") if parse_stage else None) \
-        or report.raw_text_key
+    """读解析后的页文本。
+
+    优先用 report.raw_text_key：parse_pdf 写一次、ocr 阶段合并识别文本后会重写这个 key，
+    报告上的字段永远指向「最新一版原文」；checkpoint 只在报告字段缺失时兜底
+    （比如手工补录过程序数据）。早期版本优先读 checkpoint，导致 OCR 合并后的文本
+    被旧 checkpoint 覆盖、extract 只看到空页（T5 修复）。
+    """
+    key = report.raw_text_key or (
+        (parse_stage.checkpoint_json or {}).get("raw_text_key") if parse_stage else None
+    )
     if not key:
         raise AppError(ErrorCode.EXTRACTION_FAILED, "找不到解析后的原始文本，请重跑解析")
     raw = json.loads(get_storage().read_bytes(key).decode("utf-8"))
