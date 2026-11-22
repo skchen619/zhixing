@@ -1,0 +1,64 @@
+# 交接摘要（HANDOVER）
+
+> 一页纸版本：给未来的自己 / 面试官 / 接手的人。当前交付点见 `git tag`（`v0.2.0-ocr`）。
+> 更细的文档：`README.md`（能力与用法）、`docs/CONTRACTS.md`（模块契约）、
+> `docs/EVAL.md`（指标口径与天花板）、`docs/PRODUCT_MAP.md`（能力地图）。
+
+## 一、现在是什么状态
+
+**知衡 · 检后健康干预平台**：体检报告（含扫描件）→ 指标结构化 → 四道人工门禁 → 可溯源干预方案 + 28 天计划。
+核心约束：**AI 只出底稿，人点确认才生效；每条建议必须能指回指南条款，没有依据就拒答。**
+
+- 92 个测试全绿（离线可跑，SQLite + fake 模型）
+- 构建校验：compileall 0 错、全包导入、alembic 迁移 21 表与 ORM 一一对应
+- 真实模型实测（qwen-plus + text-embedding-v3 + qwen-vl-ocr）：外部 15 份真实版式报告 **15/15** 可解析（含 2 份扫描件）
+
+## 二、怎么跑起来（3 分钟）
+
+```bash
+python -m venv .venv && .venv\Scripts\activate
+pip install -e ".[dev]"
+python scripts/dev_bootstrap.py          # 建演示机构/指标字典/示例指南
+uvicorn app.main:app --reload --port 8000
+# 管理后台 http://127.0.0.1:8000/    API 文档 /docs
+```
+
+离线演示：`.env` 里 `LLM_PROVIDER=fake`（确定性、零成本）；接真实模型改成 `qwen` + 填 `DASHSCOPE_API_KEY`。
+
+## 三、关键开关
+
+| 配置 | 作用 |
+| --- | --- |
+| `LLM_PROVIDER=fake\|qwen` | 抽取/方案/向量化用离线假模型还是真实百炼 |
+| `OCR_PROVIDER=auto\|qwen\|fake\|off` | 扫描件 OCR；`off` 回到「扫描件判失败转人工」 |
+| `OCR_MAX_PAGES=20` / `OCR_DPI=150` / `OCR_MAX_PIXELS=4000000` | OCR 资源上限（按「待识别页数」算） |
+| `MAX_UPLOAD_MB=20` / `MAX_REPARSE_ATTEMPTS=2` | 上传体积与失败重解析次数上限 |
+| `TRUSTED_HOSTS=127.0.0.1,localhost` | Host 白名单（防 DNS rebinding） |
+
+## 四、数字与口径（别记错）
+
+| 指标 | 值 | 口径提醒 |
+| --- | --- | --- |
+| 自建集（20 条）抽取 F1 / 判定 / Recall@5 | 1.00 / 1.00 / 1.00 | **同源语料上限**，不是真实场景性能 |
+| 端到端引用可溯源率 | 0.85（17/20 claim） | 3 条转人工、0 条幻觉引用流出 |
+| 外部版式巡检 | **15/15** | 13 份文本 + 2 份扫描件 OCR；改进前 3/15 |
+| 扫描件 OCR | 150dpi ≈4.7s/页、≈2.8k tokens/页 | 05 样本 2 页 1895 字 → 19 项指标；15 样本 → 13 项 |
+| 评测成本 | 20 条 ¥0.0036；外部 15 份 ¥0.0604 | 成本字段是估算，tokens 是实测 |
+
+## 五、审查结论（已闭环）
+
+- 代码审查（`/.devflow/reviews/2026-11-22-code-review.md`）：5 条阻断全修，含「失败报告能走完门禁」「无依据 claim 可签发」「并发双签发」；
+- OCR 代码审查（`/.devflow/reviews/2026-11-22-ocr-code-review.md`）：1 阻断 + 6 major + 9 minor 已修，7 条遗留写明触发时机；
+- 安全复查（`/.devflow/reviews/2026-11-22-security.md`）：0 阻断，5 条加固已修（重解析上限、页图像素上限、Host 白名单、上传体积、机构归属）。
+
+## 六、必须知道的遗留项
+
+1. **按 id 取报告/方案/指南没有 org 过滤**——单机构下不可利用，**接多租户之前必须修**；
+2. rawtext 里是明文 PII，没有保留期/加密策略；
+3. OCR 文本进 extractor prompt 的间接提示词注入面（现有 quote 校验 + 人工门禁限制危害）；
+4. `pyproject.toml` 有 `[tool.ruff]` 配置但 dev 依赖里没有 ruff（工具链缺口）；
+5. 产品图 docx（`output/知衡-产品功能图与流程图.docx`）停留在 OCR 接入之前（写着「扫描件 P1」「59 tests」），仓库里的 `docs/PRODUCT_MAP.md` 才是最新的。
+
+## 七、P1（按优先级）
+
+打卡/复评闭环 → MinIO 存储 → Celery 异步化 → 多租户与权限矩阵 → CI 回归门禁。
