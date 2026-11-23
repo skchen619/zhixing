@@ -119,3 +119,33 @@ a { color: var(--brand-2); text-decoration: none; }
 }
 .dash-table td { padding: 9px 10px; border-bottom: 1px solid #eef2f6; }
 .dash-table tr:last-child td { border-bottom: none; }
+/* ---------- 列表页通用 ---------- */
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.page-head h1 { margin: 0 0 4px; font-size: 20px; }
+.page-head-actions { display: flex; gap: 10px; }
+.hidden-input { display: none; }
+
+.btn.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+.btn.primary:hover { background: var(--brand-2); color: #fff; }
+.btn.link { border: none; background: transparent; color: var(--brand-2); padding: 0 0 0 10px; }
+.btn:disabled { opacity: .6; cursor: not-allowed; }
+
+.alert { border-radius: 9px; padding: 10px 14px; font-size: 13px; margin-bottom: 10px; }
+.alert.danger { background: #fbeaea; border: 1px solid #f0cccc; color: #7d2b2b; }
+.alert.info { background: #eef5fc; border: 1px solid #cfe2f6; color: #2e5c8a; }
+
+.filter-bar { display: flex; align-items: center; gap: 8px; margin: 6px 0 12px; }
+.filter-chip {
+  border: 1px solid var(--line); background: #fff; color: var(--ink-2);
+  border-radius: 999px; padding: 5px 14px; font-size: 13px; cursor: pointer;
+}
+.filter-chip.active { border-color: var(--brand-2); color: var(--brand-2); background: #eef5fc; font-weight: 600; }
+
+.panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 18px; font-size: 13px; }
+.empty-panel { color: var(--ink-2); }
+
+.data-table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 13px; }
+.data-table th { text-align: left; font-weight: 600; color: var(--ink-2); background: #f7f9fc; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.data-table td { padding: 10px 12px; border-bottom: 1px solid #eef2f6; vertical-align: top; }
+.data-table tr:last-child td { border-bottom: none; }
+.data-table .small { font-size: 12px; }
