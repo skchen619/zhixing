@@ -90,6 +90,10 @@ async function upload(file: File) {
   }
 }
 
+function openReport(row: ReportListItem) {
+  void router.push(`/reports/${row.id}`)
+}
+
 async function reparse(row: ReportListItem) {
   reparsingId.value = row.id
   uploadError.value = ''
@@ -172,6 +176,7 @@ async function reparse(row: ReportListItem) {
           <td>{{ row.pending_review }} 项</td>
           <td class="muted">{{ formatDateTime(row.created_at) }}</td>
           <td>
+            <button class="btn primary" @click="openReport(row)">查看详情</button>
             <button
               v-if="row.status === 'failed'"
               class="btn link"

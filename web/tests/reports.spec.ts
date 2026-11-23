@@ -64,6 +64,17 @@ describe('报告列表', () => {
     expect(links[0].attributes('href')).toBe('/reports/rep_1')
   })
 
+  it('每行有显式「查看详情」按钮，点它进入报告核对页', async () => {
+    pushMock.mockReset()
+    const wrapper = await mountReady()
+
+    const buttons = wrapper.findAll('button').filter((item) => item.text().includes('查看详情'))
+    expect(buttons.length, '每行都要有显式入口，不能只靠点客户名').toBe(2)
+
+    await buttons[0].trigger('click')
+    expect(pushMock).toHaveBeenCalledWith('/reports/rep_1')
+  })
+
   it('按状态筛选会带 status 重新请求', async () => {
     const wrapper = await mountReady()
     const filterButton = wrapper.findAll('button').find((button) => button.text().includes('解析失败'))
