@@ -149,3 +149,47 @@ a { color: var(--brand-2); text-decoration: none; }
 .data-table td { padding: 10px 12px; border-bottom: 1px solid #eef2f6; vertical-align: top; }
 .data-table tr:last-child td { border-bottom: none; }
 .data-table .small { font-size: 12px; }
+/* ---------- 报告核对页 ---------- */
+.panel-title { font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+.report-detail .panel { margin-bottom: 14px; }
+
+.stage-panel { padding: 14px 18px; }
+.stage-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.stage-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px;
+  font-size: 12px; background: #f7f9fc; color: var(--ink-2);
+}
+.stage-chip small { color: var(--ink-2); opacity: .8; }
+.stage-succeeded { background: #e9f6ee; border-color: #cfe9da; color: var(--ok); }
+.stage-failed { background: #fbeaea; border-color: #f0cccc; color: var(--danger); }
+.stage-running { background: #eef5fc; border-color: #cfe2f6; color: var(--brand-2); }
+
+.form-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; margin: 8px 0 14px; }
+.form-grid label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--ink-2); }
+.form-grid input, .form-grid select {
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  font-size: 13px; color: var(--ink); background: #fff; outline: none;
+}
+.form-grid input:focus, .form-grid select:focus { border-color: var(--brand-2); }
+
+.gate-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+
+.metric-table input[data-role='metric-value'] {
+  width: 92px; border: 1px solid var(--line); border-radius: 6px;
+  padding: 5px 8px; font-size: 13px; background: #fff;
+}
+.metric-table input[data-role='metric-value'].changed {
+  border-color: var(--warn); background: #fffaf2;
+}
+.metric-table .quote { max-width: 340px; color: var(--ink-2); font-size: 12px; line-height: 1.5; }
+
+.tag.judge-high { background: #fbeaea; color: var(--danger); border-color: #f0cccc; }
+.tag.judge-low { background: #eef5fc; color: var(--brand-2); border-color: #cfe2f6; }
+.tag.judge-normal { background: #e9f6ee; color: var(--ok); border-color: #cfe9da; }
+.tag.judge-unknown { background: #f2f4f7; color: var(--ink-2); }
+
+code {
+  font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+  background: #f2f5f9; border-radius: 4px; padding: 1px 5px;
+}

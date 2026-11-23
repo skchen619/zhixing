@@ -1,10 +1,331 @@
 <script setup lang="ts">
-const title = '报告核对'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+
+import { ApiError } from '@/api/client'
+import { intakeApi, planApi } from '@/api/endpoints'
+import type { MetricRow, ReportDetail } from '@/api/types'
+import {
+  GENDER_OPTIONS,
+  JUDGMENT_TEXT,
+  errorHint,
+  formatDate,
+  formatDateTime,
+  reportStatusText,
+  revisionStatusText,
+} from '@/utils/format'
+
+const route = useRoute()
+const router = useRouter()
+const reportId = String(route.params.id ?? '')
+
+const detail = ref<ReportDetail | null>(null)
+const loading = ref(false)
+const loadError = ref('')
+const actionError = ref('')
+const busy = ref('')
+const mustRefresh = ref(false)
+
+const basic = reactive({
+  name: '',
+  gender: 'unknown',
+  birth_date: '',
+  report_date: '',
+})
+
+/** 门禁 2：每行一个草稿值（字符串，避免输入框被 v-model 转成 number 后光标跳动）。 */
+const drafts = reactive<Record<string, string>>({})
+
+const revision = computed(() => detail.value?.current_revision ?? null)
+const metrics = computed<MetricRow[]>(() => revision.value?.metrics ?? [])
+const job = computed(() => detail.value?.job ?? null)
+const isFailed = computed(() => detail.value?.report.status === 'failed')
+const isEffective = computed(
+  () => detail.value?.report.status === 'effective' || revision.value?.status === 'effective',
+)
+
+const pendingCount = computed(() => metrics.value.filter((row) => row.review_status === 'pending').length)
+const gate1Done = computed(() => !!revision.value && revision.value.status !== 'draft')
+const gate3Enabled = computed(
+  () => !isEffective.value && pendingCount.value === 0 && revision.value?.status === 'confirmed',
+)
+
+const ocrPages = computed(() => {
+  const stage = job.value?.stages.find((item) => item.name === 'ocr')
+  return Number(stage?.checkpoint?.ocr_pages ?? 0)
+})
+
+function sync(data: ReportDetail) {
+  detail.value = data
+  const rev = data.current_revision
+  if (!rev) return
+  basic.name = rev.basic.name ?? ''
+  basic.gender = rev.basic.gender || 'unknown'
+  basic.birth_date = rev.basic.birth_date ?? ''
+  basic.report_date = rev.basic.report_date ?? ''
+  for (const row of rev.metrics) {
+    drafts[row.metric_code] = String(row.value_num ?? '')
+  }
+}
+
+async function load() {
+  loading.value = true
+  loadError.value = ''
+  mustRefresh.value = false
+  try {
+    sync(await intakeApi.getReport(reportId))
+  } catch (exc) {
+    loadError.value = exc instanceof Error ? exc.message : String(exc)
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
+
+function fail(exc: unknown, prefix = '') {
+  if (exc instanceof ApiError && exc.status === 409) {
+    mustRefresh.value = true
+    actionError.value = `${prefix}${exc.message || '数据已被他人修改'}，请刷新后重试`
+    return
+  }
+  actionError.value = `${prefix}${exc instanceof Error ? exc.message : String(exc)}`
+}
+
+async function confirmBasic() {
+  actionError.value = ''
+  busy.value = 'basic'
+  try {
+    sync(await intakeApi.confirmBasic(reportId, {
+      name: basic.name,
+      gender: basic.gender,
+      birth_date: basic.birth_date || undefined,
+      report_date: basic.report_date || undefined,
+    }))
+  } catch (exc) {
+    fail(exc, '确认基础信息失败：')
+  } finally {
+    busy.value = ''
+  }
+}
+
+function isChanged(row: MetricRow) {
+  return drafts[row.metric_code] !== String(row.value_num ?? '')
+}
+
+async function saveMetrics() {
+  actionError.value = ''
+  busy.value = 'metrics'
+  const items = metrics.value.map((row) => {
+    if (isChanged(row)) {
+      return {
+        metric_code: row.metric_code,
+        action: 'corrected',
+        corrected_value: Number(drafts[row.metric_code]),
+        row_version: row.row_version,
+      }
+    }
+    return { metric_code: row.metric_code, action: 'adopted', row_version: row.row_version }
+  })
+  try {
+    sync(await intakeApi.reviewMetrics(reportId, items))
+  } catch (exc) {
+    fail(exc, '保存核对结果失败：')
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function confirmEffective() {
+  actionError.value = ''
+  busy.value = 'effective'
+  try {
+    sync(await intakeApi.confirmEffective(reportId))
+  } catch (exc) {
+    fail(exc, '确认生效失败：')
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function reparse() {
+  actionError.value = ''
+  busy.value = 'reparse'
+  try {
+    await intakeApi.reparse(reportId)
+    await load()
+  } catch (exc) {
+    fail(exc, '重新解析失败：')
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function generatePlan() {
+  if (!revision.value) return
+  actionError.value = ''
+  busy.value = 'plan'
+  try {
+    const plan = await planApi.generate(revision.value.id)
+    await router.push(`/plans/${plan.id}`)
+  } catch (exc) {
+    fail(exc, '生成方案失败：')
+  } finally {
+    busy.value = ''
+  }
+}
 </script>
 
 <template>
-  <div class="page-placeholder">
-    <h1>{{ title }}</h1>
-    <p class="muted">Vue 版页面骨架：功能实现见 T5-T9。</p>
+  <div class="report-detail">
+    <div v-if="loading" class="panel muted">正在加载报告详情…</div>
+    <div v-else-if="loadError" class="alert danger">加载失败：{{ loadError }}</div>
+
+    <template v-else-if="detail">
+      <div class="page-head">
+        <div>
+          <h1>{{ detail.report.customer_name || '未命名客户' }}</h1>
+          <p class="muted">
+            报告 <code>{{ detail.report.id }}</code> · {{ formatDate(detail.report.report_date) }} ·
+            {{ detail.report.page_count ?? 0 }} 页 · 上传于 {{ formatDateTime(detail.report.created_at) }}
+          </p>
+        </div>
+        <div class="page-head-actions">
+          <span class="tag" :class="`tag-${detail.report.status}`">{{ reportStatusText(detail.report.status) }}</span>
+          <a class="btn" href="/reports">返回列表</a>
+        </div>
+      </div>
+
+      <div v-if="actionError" class="alert danger">
+        {{ actionError }}
+        <button v-if="mustRefresh" class="btn ghost" @click="load">刷新</button>
+      </div>
+
+      <div v-if="job" class="panel stage-panel">
+        <div class="panel-title">解析流水线</div>
+        <div class="stage-chips">
+          <span
+            v-for="stage in job.stages"
+            :key="stage.name"
+            class="stage-chip"
+            :class="`stage-${stage.status}`"
+          >
+            {{ stage.name }}
+            <small>{{ stage.status }}</small>
+          </span>
+        </div>
+        <div class="muted small">
+          job <code>{{ job.id }}</code> · {{ job.status }}
+          <span v-if="job.error_code"> · 错误码 <code>{{ job.error_code }}</code></span>
+        </div>
+      </div>
+
+      <div v-if="ocrPages" class="alert info">
+        <strong>本报告包含 OCR 识别内容</strong>
+        <span class="tag tag-extracted" style="margin-left: 8px">OCR 识别 {{ ocrPages }} 页</span>
+        <div class="small muted">OCR 文字可能错行/误识，核对指标时请以原件为准；每项指标都带原文引文。</div>
+      </div>
+
+      <div v-if="isFailed" class="alert danger">
+        <strong>解析失败：{{ detail.report.error_code }}</strong>
+        <div class="small">{{ errorHint(detail.report.error_code) }}</div>
+        <button class="btn ghost" :disabled="busy === 'reparse'" @click="reparse">
+          {{ busy === 'reparse' ? '重新解析中…' : '重新解析' }}
+        </button>
+      </div>
+
+      <template v-if="revision">
+        <div class="panel">
+          <div class="panel-title">门禁 1 · 核对基础信息</div>
+          <p class="muted small">
+            姓名/性别/出生日期/年龄是档案主键，错一处会污染全链；OCR/抽取可能错，必须人工确认。
+          </p>
+          <div class="form-grid">
+            <label>姓名<input v-model="basic.name" type="text" /></label>
+            <label>
+              生理性别
+              <select v-model="basic.gender">
+                <option v-for="item in GENDER_OPTIONS" :key="item.value" :value="item.value">{{ item.label }}</option>
+              </select>
+            </label>
+            <label>出生日期<input v-model="basic.birth_date" type="date" /></label>
+            <label>体检日期<input v-model="basic.report_date" type="date" /></label>
+          </div>
+          <div class="gate-actions">
+            <button class="btn primary" :disabled="!!busy || gate1Done" @click="confirmBasic">
+              {{ gate1Done ? '基础信息已确认' : '确认基础信息' }}
+            </button>
+            <span class="muted small">当前修订：{{ revisionStatusText(revision.status) }}</span>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">
+            门禁 2 · 指标逐项核查
+            <span class="small muted" style="margin-left: 8px">待审 {{ pendingCount }} 项</span>
+          </div>
+          <table class="data-table metric-table">
+            <thead>
+              <tr>
+                <th>指标</th>
+                <th>原值</th>
+                <th>采纳值</th>
+                <th>单位</th>
+                <th>参考区间</th>
+                <th>判定</th>
+                <th>审核状态</th>
+                <th>置信度</th>
+                <th>原文引文</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in metrics" :key="row.metric_code">
+                <td>
+                  <div>{{ row.name_cn || row.metric_code }}</div>
+                  <div class="muted small">{{ row.metric_code }}</div>
+                </td>
+                <td>{{ row.value_num ?? '—' }}</td>
+                <td>
+                  <input
+                    v-model="drafts[row.metric_code]"
+                    data-role="metric-value"
+                    type="text"
+                    :class="{ changed: isChanged(row) }"
+                  />
+                </td>
+                <td>{{ row.unit || '—' }}</td>
+                <td>{{ row.ref_low ?? '—' }} ~ {{ row.ref_high ?? '—' }}</td>
+                <td><span class="tag" :class="`judge-${row.judgment}`">{{ JUDGMENT_TEXT[row.judgment] ?? row.judgment }}</span></td>
+                <td>{{ row.review_status }}</td>
+                <td>{{ Math.round((row.confidence ?? 0) * 100) }}%</td>
+                <td class="quote">{{ row.source_quote || '—' }}<span v-if="row.page_no" class="muted small">（第 {{ row.page_no }} 页）</span></td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="gate-actions">
+            <button class="btn primary" :disabled="!!busy" @click="saveMetrics">
+              {{ busy === 'metrics' ? '保存中…' : '保存核对结果' }}
+            </button>
+            <span class="muted small">改过的值按「纠偏」提交，未改的按「采纳」提交；提交带 row_version 防并发覆盖。</span>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">门禁 3 · 确认生效</div>
+          <p class="muted small">
+            全部指标核对完（待审 0）才能生效；生效会切 effective 指针并冻结快照，之后只能新建修订。
+          </p>
+          <div class="gate-actions">
+            <button class="btn primary" :disabled="!gate3Enabled || !!busy" @click="confirmEffective">
+              {{ isEffective ? '本修订已生效' : '确认生效' }}
+            </button>
+            <button v-if="isEffective" class="btn" :disabled="busy === 'plan'" @click="generatePlan">
+              {{ busy === 'plan' ? '生成中…' : '生成干预方案' }}
+            </button>
+            <span v-if="pendingCount > 0" class="muted small">还有 {{ pendingCount }} 项待审</span>
+          </div>
+        </div>
+      </template>
+    </template>
   </div>
 </template>

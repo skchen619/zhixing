@@ -1,0 +1,231 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const pushMock = vi.fn()
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { id: 'rep_1' }, path: '/reports/rep_1' }),
+  useRouter: () => ({ push: pushMock }),
+}))
+
+const getReportMock = vi.fn()
+const confirmBasicMock = vi.fn()
+const reviewMetricsMock = vi.fn()
+const confirmEffectiveMock = vi.fn()
+const reparseMock = vi.fn()
+const generatePlanMock = vi.fn()
+
+vi.mock('@/api/endpoints', () => ({
+  intakeApi: {
+    getReport: (...args: unknown[]) => getReportMock(...args),
+    confirmBasic: (...args: unknown[]) => confirmBasicMock(...args),
+    reviewMetrics: (...args: unknown[]) => reviewMetricsMock(...args),
+    confirmEffective: (...args: unknown[]) => confirmEffectiveMock(...args),
+    reparse: (...args: unknown[]) => reparseMock(...args),
+  },
+  planApi: {
+    generate: (...args: unknown[]) => generatePlanMock(...args),
+  },
+}))
+
+import { ApiError } from '@/api/client'
+import ReportDetailPage from '@/pages/ReportDetailPage.vue'
+
+function metric(code: string, name: string, value: number, extra: Record<string, unknown> = {}) {
+  return {
+    metric_code: code,
+    name_cn: name,
+    value_num: value,
+    unit: 'mmol/L',
+    ref_low: 3.9,
+    ref_high: 6.1,
+    judgment: 'high',
+    review_status: 'pending',
+    confidence: 0.9,
+    source_quote: `01.${name}${value}mmol/L，本报告列为偏高。`,
+    page_no: 1,
+    row_version: 1,
+    ...extra,
+  }
+}
+
+function detail(overrides: Record<string, unknown> = {}) {
+  return {
+    report: {
+      id: 'rep_1', customer_name: '叶嘉禾', status: 'extracted', error_code: null,
+      page_count: 2, report_date: '2026-09-07', created_at: '2026-11-23T10:00:00',
+    },
+    revisions: [{ id: 'rev_1', rev_no: 1, status: 'draft', is_effective: false }],
+    current_revision: {
+      id: 'rev_1', rev_no: 1, status: 'draft',
+      basic: { name: '叶嘉禾', gender: 'female', birth_date: '1968-01-27', report_date: '2026-09-07', phone_masked: null },
+      metrics: [metric('sbp', '收缩压', 148), metric('dbp', '舒张压', 94)],
+      doctor_notes: [],
+    },
+    job: {
+      id: 'job_1', kind: 'report_parse', status: 'succeeded', error_code: null, progress: 1,
+      stages: [
+        { name: 'parse_pdf', seq: 0, status: 'succeeded', attempts: 1, error_code: null, checkpoint: {} },
+        { name: 'ocr', seq: 1, status: 'succeeded', attempts: 1, error_code: null, checkpoint: { ocr_pages: 2, skipped: false } },
+        { name: 'extract', seq: 2, status: 'succeeded', attempts: 1, error_code: null, checkpoint: {} },
+        { name: 'validate', seq: 3, status: 'succeeded', attempts: 1, error_code: null, checkpoint: {} },
+      ],
+    },
+    ...overrides,
+  }
+}
+
+function failedDetail() {
+  const base = detail()
+  return {
+    ...base,
+    report: { ...base.report, status: 'failed', error_code: 'OCR_UNAVAILABLE' },
+    current_revision: null,
+    job: { ...base.job, status: 'failed', error_code: 'OCR_UNAVAILABLE' },
+  }
+}
+
+beforeEach(() => {
+  pushMock.mockReset()
+  getReportMock.mockReset().mockResolvedValue(detail())
+  confirmBasicMock.mockReset().mockResolvedValue(detail())
+  reviewMetricsMock.mockReset()
+  confirmEffectiveMock.mockReset()
+  reparseMock.mockReset()
+  generatePlanMock.mockReset()
+})
+
+async function mountReady() {
+  const wrapper = mount(ReportDetailPage)
+  await flushPromises()
+  return wrapper
+}
+
+describe('报告核对页', () => {
+  it('渲染四段流水线、基础信息与指标表（含引文/置信度）', async () => {
+    const wrapper = await mountReady()
+    const text = wrapper.text()
+
+    expect(getReportMock).toHaveBeenCalledWith('rep_1')
+    expect(text).toContain('parse_pdf')
+    expect(text).toContain('ocr')
+    expect(text).toContain('extract')
+    expect(text).toContain('validate')
+    expect(text).toContain('叶嘉禾')
+    expect(text).toContain('收缩压')
+    expect(text).toContain('148')
+    expect(text).toContain('本报告列为偏高')
+    expect(text).toContain('门禁 1')
+    expect(text).toContain('门禁 2')
+  })
+
+  it('OCR 报告顶部提示识别页数', async () => {
+    const wrapper = await mountReady()
+    expect(wrapper.text()).toContain('OCR 识别 2 页')
+    expect(wrapper.text()).toContain('请以原件为准')
+  })
+
+  it('失败报告显示错误码、建议与「重新解析」', async () => {
+    getReportMock.mockResolvedValue(failedDetail())
+    reparseMock.mockResolvedValue({})
+    const wrapper = await mountReady()
+
+    expect(wrapper.text()).toContain('OCR_UNAVAILABLE')
+    expect(wrapper.text()).toContain('DASHSCOPE_API_KEY')
+    const reparseButton = wrapper.findAll('button').find((button) => button.text().includes('重新解析'))
+    expect(reparseButton).toBeTruthy()
+
+    getReportMock.mockResolvedValue(detail())
+    await reparseButton!.trigger('click')
+    await flushPromises()
+    expect(reparseMock).toHaveBeenCalledWith('rep_1')
+  })
+
+  it('门禁 1 提交基础信息后调用确认接口并刷新', async () => {
+    const wrapper = await mountReady()
+    const confirmButton = wrapper.findAll('button').find((button) => button.text().includes('确认基础信息'))
+    expect(confirmButton).toBeTruthy()
+
+    await confirmButton!.trigger('click')
+    await flushPromises()
+
+    expect(confirmBasicMock).toHaveBeenCalledTimes(1)
+    const [reportId, payload] = confirmBasicMock.mock.calls[0] as [string, Record<string, unknown>]
+    expect(reportId).toBe('rep_1')
+    expect(payload.name).toBe('叶嘉禾')
+    expect(payload.gender).toBe('female')
+  })
+
+  it('门禁 2 改值后按「纠偏」提交，未改的按「采纳」，且都带 row_version', async () => {
+    reviewMetricsMock.mockResolvedValue(detail())
+    const wrapper = await mountReady()
+
+    const inputs = wrapper.findAll('input[data-role="metric-value"]')
+    expect(inputs.length).toBe(2)
+    await inputs[0].setValue('152')
+
+    const saveButton = wrapper.findAll('button').find((button) => button.text().includes('保存核对结果'))
+    expect(saveButton).toBeTruthy()
+    await saveButton!.trigger('click')
+    await flushPromises()
+
+    expect(reviewMetricsMock).toHaveBeenCalledTimes(1)
+    const [reportId, items] = reviewMetricsMock.mock.calls[0] as [string, Record<string, unknown>[]]
+    expect(reportId).toBe('rep_1')
+    const corrected = items.find((item) => item.action === 'corrected')
+    const adopted = items.find((item) => item.action === 'adopted')
+    expect(corrected?.metric_code).toBe('sbp')
+    expect(corrected?.corrected_value).toBe(152)
+    expect(corrected?.row_version).toBe(1)
+    expect(adopted?.metric_code).toBe('dbp')
+    expect(adopted?.row_version).toBe(1)
+  })
+
+  it('乐观锁冲突（409）提示刷新而不是静默失败', async () => {
+    reviewMetricsMock.mockRejectedValue(new ApiError(409, 'INVALID_STATE', '该指标已被他人修改，请刷新'))
+    const wrapper = await mountReady()
+
+    const saveButton = wrapper.findAll('button').find((button) => button.text().includes('保存核对结果'))
+    await saveButton!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('已被他人修改')
+    expect(wrapper.text()).toContain('刷新')
+  })
+
+  it('待审未清零时门禁 3 禁用；清零后可生效并生成方案', async () => {
+    const wrapper = await mountReady()
+    const gate3Button = () =>
+      wrapper.findAll('button').find((button) => button.text().includes('确认生效'))
+    expect(gate3Button()?.attributes('disabled')).toBeDefined()
+
+    // 保存后刷新：所有指标已 adoption，待审为 0
+    const adopted: any = detail()
+    adopted.current_revision.status = 'confirmed'  // 门禁 1 已确认过才能生效
+    adopted.current_revision.metrics = adopted.current_revision.metrics.map((row: Record<string, unknown>) => ({
+      ...row, review_status: 'adopted',
+    }))
+    reviewMetricsMock.mockResolvedValue(adopted)
+    const saveButton = wrapper.findAll('button').find((button) => button.text().includes('保存核对结果'))
+    await saveButton!.trigger('click')
+    await flushPromises()
+    expect(gate3Button()?.attributes('disabled')).toBeUndefined()
+
+    confirmEffectiveMock.mockResolvedValue({
+      ...adopted,
+      report: { ...adopted.report, status: 'effective' },
+      current_revision: { ...adopted.current_revision, status: 'effective' },
+      revisions: [{ id: 'rev_1', rev_no: 1, status: 'effective', is_effective: true }],
+    })
+    await gate3Button()!.trigger('click')
+    await flushPromises()
+    expect(confirmEffectiveMock).toHaveBeenCalledWith('rep_1')
+
+    generatePlanMock.mockResolvedValue({ id: 'pln_1' })
+    const generateButton = wrapper.findAll('button').find((button) => button.text().includes('生成干预方案'))
+    expect(generateButton).toBeTruthy()
+    await generateButton!.trigger('click')
+    await flushPromises()
+    expect(generatePlanMock).toHaveBeenCalledWith('rev_1')
+    expect(pushMock).toHaveBeenCalledWith('/plans/pln_1')
+  })
+})
