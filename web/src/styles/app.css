@@ -193,3 +193,28 @@ code {
   font-family: ui-monospace, Consolas, monospace; font-size: 12px;
   background: #f2f5f9; border-radius: 4px; padding: 1px 5px;
 }
+/* ---------- 检索调试台 ---------- */
+.search-input {
+  width: 100%; border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; font-size: 13px; resize: vertical; outline: none;
+  font-family: inherit; color: var(--ink);
+}
+.search-input:focus { border-color: var(--brand-2); }
+.score-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.score-table .strong { font-weight: 700; color: var(--brand); }
+
+/* ---------- 方案详情 ---------- */
+.plan-summary { margin: 0; font-size: 13px; line-height: 1.7; color: var(--ink); }
+.row-warn td { background: #fffaf2; }
+.task-week { margin-bottom: 12px; }
+.task-week-title { font-size: 13px; font-weight: 600; margin: 8px 0 6px; color: var(--brand-2); }
+.dialog {
+  margin-top: 14px; border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px 16px; background: #f9fbfd;
+}
+.dialog-title { font-weight: 600; margin-bottom: 8px; font-size: 13px; }
+.dialog textarea {
+  width: 100%; border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; font-size: 13px; resize: vertical; font-family: inherit; outline: none;
+}
+.dialog textarea:focus { border-color: var(--brand-2); }
