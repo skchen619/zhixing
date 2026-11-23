@@ -13,6 +13,7 @@ from PIL import Image
 from sqlalchemy import select
 
 from app.core.config import settings
+from app.models.base import utcnow
 from app.models.domain import Org
 from app.modules.intake import service
 from app.modules.intake.ocr import FakeOCR
@@ -121,3 +122,80 @@ def test_guideline_ingest_cannot_target_other_org(client, db, org_id):
     })
     assert resp.status_code == 403, resp.text
     assert resp.json()["detail"]["code"] == "VALIDATION_FAILED"
+
+
+# --------------------------------------------------------------------------- #
+# S6：重新解析必须校验机构（新接口不能扩大已知的 org 缺口）
+# --------------------------------------------------------------------------- #
+def test_reparse_rejects_cross_org_report(db, org_id):
+    from app.core.errors import AppError
+    from app.models.domain import Customer
+    from app.models.intake import ExamReport
+    from app.modules.intake import service as intake
+
+    other = Org(id="org_sec_reparse", name="另一家机构", slug="sec-reparse-org")
+    db.add(other)
+    db.flush()
+    customer = Customer(org_id=other.id, name="别家客户", source_system="test")
+    db.add(customer)
+    db.flush()
+    report = ExamReport(
+        org_id=other.id, customer_id=customer.id, status="failed",
+        file_key="test/x.pdf", file_sha256="sha-cross-org-reparse",
+        received_at=utcnow(), error_code="OCR_FAILED",
+    )
+    db.add(report)
+    db.commit()
+
+    with pytest.raises(AppError) as excinfo:
+        intake.reparse_report(db, report.id, org_id=org_id, actor_id="usr_test")
+    assert excinfo.value.code == "NOT_FOUND"
+    assert excinfo.value.status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# S7：上传要在读流时限制体积（不能先全量读进内存再判大小）
+# --------------------------------------------------------------------------- #
+def test_read_upload_limited_rejects_oversize_stream():
+    from app.core.errors import AppError
+    from app.modules.intake.router import _read_limited
+
+    with pytest.raises(AppError) as excinfo:
+        _read_limited(io.BytesIO(b"x" * (2 * 1024 * 1024)), limit_bytes=1024 * 1024)
+    assert excinfo.value.status_code == 413
+    assert excinfo.value.code == "VALIDATION_FAILED"
+
+
+def test_read_upload_limited_returns_small_body():
+    from app.modules.intake.router import _read_limited
+
+    data = _read_limited(io.BytesIO(b"x" * 4096), limit_bytes=1024 * 1024)
+    assert len(data) == 4096
+
+
+# --------------------------------------------------------------------------- #
+# S8：安全响应头（防 MIME 嗅探/点击劫持/引用泄漏）
+# --------------------------------------------------------------------------- #
+def test_security_headers_present(client):
+    for path in ("/health", "/api/v1/intake/metrics/summary"):
+        response = client.get(path)
+        assert response.headers.get("x-content-type-options") == "nosniff"
+        assert response.headers.get("x-frame-options") == "DENY"
+        assert response.headers.get("referrer-policy") == "no-referrer"
+
+
+def test_spa_csp_header(client):
+    response = client.get("/")
+    csp = response.headers.get("content-security-policy") or ""
+    assert "default-src 'self'" in csp
+    assert "script-src 'self'" in csp
+
+
+# --------------------------------------------------------------------------- #
+# S9：旧版检索页不能用 innerHTML 拼召回原文（同源存储型 XSS）
+# --------------------------------------------------------------------------- #
+def test_legacy_search_js_has_no_innerhtml():
+    from pathlib import Path
+
+    js = (Path(__file__).resolve().parents[1] / "static" / "js" / "page-search.js").read_text("utf-8")
+    assert "innerHTML" not in js, "召回原文必须用 textContent 渲染，不能拼 HTML"

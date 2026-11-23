@@ -776,13 +776,18 @@ def list_reports(db: Session, *, org_id: str, status: str | None = None, limit: 
     return items
 
 
-def reparse_report(db: Session, report_id: str, *, actor_id: str = "usr_reparse") -> dict[str, Any]:
+def reparse_report(db: Session, report_id: str, *, org_id: str | None = None,
+                    actor_id: str = "usr_reparse") -> dict[str, Any]:
     """门禁之外的重试入口：只允许「解析失败且错误码可重试」的报告重跑一次解析。
 
     这是 OCR 接入后补的：OCR 是网络依赖，失败后如果只能靠「重新上传同一文件」，
     用户会给同一个 sha 反复撞幂等，永远拿不到新结果。次数上限用 job 的 stage.attempts。
     """
     report = _get_report(db, report_id)
+    # 机构校验：新接口不能扩大「按 id 取对象无 org 过滤」的已知缺口
+    # （多租户下就是越权重解析别家报告，还会写进别家审计日志）
+    if org_id is not None and report.org_id != org_id:
+        raise AppError(ErrorCode.NOT_FOUND, f"报告不存在: {report_id}", 404)
     job = _find_job(db, report)
     if job is None:
         raise AppError(ErrorCode.INVALID_STATE, "该报告没有解析任务，无法重新解析")

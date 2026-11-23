@@ -35,15 +35,9 @@ def create_report(
     db: Session = Depends(get_db),
     user: User = Depends(get_demo_user),
 ) -> dict[str, Any]:
-    data = file.file.read()
-    # 体积上限：不设限时一个超大 upload 就能把进程内存打满（DoS）。上限值可配置。
-    limit_bytes = settings.max_upload_mb * 1024 * 1024
-    if len(data) > limit_bytes:
-        raise AppError(
-            ErrorCode.VALIDATION_FAILED,
-            f"文件超过 {settings.max_upload_mb}MB 上限，请压缩或拆分后上传",
-            413,
-        )
+    # 边读边限流：不设限时一个超大 upload 就能把进程内存打满（DoS）。
+    # 注意 Content-Length 不可信，必须按实际读到的字节数计（见 _read_limited）。
+    data = _read_limited(file.file, settings.max_upload_mb * 1024 * 1024)
     report, job, created = service.create_report(
         db,
         org_id=user.org_id,
@@ -132,7 +126,7 @@ def reparse_report(
     db: Session = Depends(get_db),
     user: User = Depends(get_demo_user),
 ) -> dict[str, Any]:
-    return service.reparse_report(db, report_id, actor_id=user.id)
+    return service.reparse_report(db, report_id, org_id=user.org_id, actor_id=user.id)
 
 
 @router.get("/metrics/summary", summary="看板：异常分布/采纳率/低置信度待审")
@@ -144,3 +138,25 @@ def metrics_summary(
 
 
 __all__ = ["router"]
+
+
+def _read_limited(stream, limit_bytes: int, chunk_size: int = 1024 * 1024) -> bytes:
+    """边读边算体积：超过上限立刻 413，避免先把几个 GB 读进内存再判大小（DoS 面）。
+
+    Content-Length 不可信（chunked/伪造），所以必须按实际读到字节数计。
+    """
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = stream.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit_bytes:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"文件超过 {settings.max_upload_mb}MB 上限，请压缩或拆分后上传",
+                413,
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)

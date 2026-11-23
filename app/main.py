@@ -56,6 +56,24 @@ def create_app() -> FastAPI:
     # 读报告 PII、触发上传甚至触发付费 OCR 调用。默认只允许本机 + 测试客户端。
     allowed_hosts = [host.strip() for host in settings.trusted_hosts.split(",") if host.strip()]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts or ["127.0.0.1", "localhost"])
+    @app.middleware("http")
+    async def security_headers(request, call_next):
+        """基础安全响应头：防 MIME 嗅探、点击劫持、Referer 泄漏；SPA 加最小 CSP。
+
+        CSP 只允许同源脚本/样式（构建产物都是外部文件，模板里没有内联 script）；
+        style 'unsafe-inline' 是给 Element Plus 的内联 style 属性与旧版页面用的。
+        """
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        )
+        return response
+
     app.include_router(api_router)
     # 旧版 Jinja2 页面挪到 /legacy/*：换 SPA 期间保留一个版本做回滚兜底，验收后再决定是否删除
     app.include_router(web_router, prefix="/legacy")
