@@ -716,4 +716,104 @@ __all__ = [
     "review_metrics",
     "confirm_effective",
     "metrics_summary",
+    "list_reports",
+    "reparse_report",
 ]
+
+# ---------------------------------------------------------------------------
+# SPA 列表 / 重解析（只读聚合 + 失败重试入口）
+# ---------------------------------------------------------------------------
+def list_reports(db: Session, *, org_id: str, status: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+    """报告列表（按创建时间倒序）。给 Vue 表格用，避免前端逐条打详情。"""
+    stmt = (
+        select(ExamReport, Customer)
+        .join(Customer, Customer.id == ExamReport.customer_id)
+        .where(ExamReport.org_id == org_id)
+        .order_by(ExamReport.created_at.desc())
+        .limit(limit)
+    )
+    if status:
+        stmt = stmt.where(ExamReport.status == status)
+    rows = db.execute(stmt).all()
+    if not rows:
+        return []
+
+    report_ids = [report.id for report, _customer in rows]
+    # 一次取全修订，避免每条报告再查一次（列表页是首屏，N+1 很明显）
+    revisions = db.scalars(
+        select(ExamRevision).where(ExamRevision.report_id.in_(report_ids)).order_by(ExamRevision.rev_no)
+    ).all()
+    latest: dict[str, ExamRevision] = {}
+    for revision in revisions:
+        latest[revision.report_id] = revision  # 升序，最后一条就是最新修订
+    metric_rows = db.execute(
+        select(MetricValue.revision_id, MetricValue.review_status)
+        .where(MetricValue.revision_id.in_([rev.id for rev in latest.values()]))
+    ).all() if latest else []
+    metric_count: dict[str, int] = {}
+    pending_count: dict[str, int] = {}
+    for revision_id, review_status in metric_rows:
+        metric_count[revision_id] = metric_count.get(revision_id, 0) + 1
+        if review_status == "pending":
+            pending_count[revision_id] = pending_count.get(revision_id, 0) + 1
+
+    items: list[dict[str, Any]] = []
+    for report, customer in rows:
+        revision = latest.get(report.id)
+        items.append({
+            "id": report.id,
+            "customer_name": customer.name,
+            "report_date": _iso(report.report_date),
+            "status": report.status,
+            "error_code": report.error_code,
+            "page_count": report.page_count,
+            "metric_count": metric_count.get(revision.id, 0) if revision else 0,
+            "pending_review": pending_count.get(revision.id, 0) if revision else 0,
+            "revision_id": revision.id if revision else None,
+            "revision_status": revision.status if revision else None,
+            "created_at": report.created_at.isoformat() if report.created_at else None,
+        })
+    return items
+
+
+def reparse_report(db: Session, report_id: str, *, actor_id: str = "usr_reparse") -> dict[str, Any]:
+    """门禁之外的重试入口：只允许「解析失败且错误码可重试」的报告重跑一次解析。
+
+    这是 OCR 接入后补的：OCR 是网络依赖，失败后如果只能靠「重新上传同一文件」，
+    用户会给同一个 sha 反复撞幂等，永远拿不到新结果。次数上限用 job 的 stage.attempts。
+    """
+    report = _get_report(db, report_id)
+    job = _find_job(db, report)
+    if job is None:
+        raise AppError(ErrorCode.INVALID_STATE, "该报告没有解析任务，无法重新解析")
+    if report.status != REPORT_FAILED:
+        raise AppError(ErrorCode.INVALID_STATE, f"只有解析失败的报告支持重新解析（当前状态 {report.status}）")
+    if report.error_code not in RETRYABLE_ERROR_CODES:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            f"错误码 {report.error_code} 不支持自动重试，请转人工录入或联系管理员",
+        )
+    attempts = max((stage.attempts for stage in _stage_list(job)), default=0)
+    if attempts >= 1 + settings.max_reparse_attempts:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            f"重新解析次数已达上限（{settings.max_reparse_attempts} 次），请转人工录入",
+        )
+    if settings.task_mode != "inline":
+        raise AppError(ErrorCode.INVALID_STATE, "当前任务模式不是 inline，重新解析请通过任务队列触发")
+
+    log_audit(
+        db,
+        org_id=report.org_id,
+        actor_id=actor_id,
+        action="intake.reparse",
+        object_type="exam_report",
+        object_id=report.id,
+        before={"status": report.status, "error_code": report.error_code, "attempts": attempts},
+        after={"reparsed": True},
+    )
+    db.commit()
+    parse_report_job(db, job)
+    db.commit()
+    db.refresh(report)
+    return get_report_detail(db, report.id)

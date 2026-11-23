@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_demo_user
@@ -113,6 +113,26 @@ def confirm_effective(
 ) -> dict[str, Any]:
     service.confirm_effective(db, report_id, actor_id=user.id)
     return service.get_report_detail(db, report_id)
+
+
+@router.get("/reports", summary="报告列表（SPA 表格用，按创建时间倒序）")
+def list_reports(
+    status: str | None = Query(default=None, description="按报告状态筛选，如 effective/failed"),
+    limit: int = Query(default=200, ge=1, le=500),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict[str, Any]:
+    items = service.list_reports(db, org_id=user.org_id, status=status, limit=limit)
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/reports/{report_id}/reparse", summary="重新解析失败报告（受次数上限约束）")
+def reparse_report(
+    report_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict[str, Any]:
+    return service.reparse_report(db, report_id, actor_id=user.id)
 
 
 @router.get("/metrics/summary", summary="看板：异常分布/采纳率/低置信度待审")

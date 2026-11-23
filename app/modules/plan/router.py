@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_demo_user
+from app.api.deps import get_db, get_demo_user, get_org_id
 from app.models.domain import User
 from app.modules.plan import generator, policy, service
 
@@ -29,6 +29,16 @@ class ApproveIn(BaseModel):
 
 class RejectIn(BaseModel):
     reason: str = Field(..., min_length=1, max_length=500)
+
+
+@router.get("", summary="方案列表（SPA 表格用，按创建时间倒序）")
+def list_plans(
+    limit: int = 200,
+    db: Session = Depends(get_db),
+    org_id: str = Depends(get_org_id),
+) -> dict:
+    items = service.list_plans(db, org_id=org_id, limit=limit)
+    return {"items": items, "total": len(items)}
 
 
 @router.post("/generate", status_code=201, summary="按生效修订生成方案草稿（无依据则拒答）")

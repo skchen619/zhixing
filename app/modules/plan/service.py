@@ -8,12 +8,15 @@
 """
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.audit import log_audit
 from app.core.errors import AppError, ErrorCode
 from app.models.base import utcnow
+from app.models.domain import Customer
 from app.models.plan import (
     CLAIM_VERIFIED,
     PLAN_APPROVED,
@@ -253,3 +256,46 @@ def _task_snapshot(task: PlanTask) -> dict:
         "claim_id": task.claim_id,
         "status": task.status,
     }
+
+
+# ---------------------------------------------------------------------------
+# SPA 方案列表（只读聚合）
+# ---------------------------------------------------------------------------
+def list_plans(db: Session, *, org_id: str, limit: int = 200) -> list[dict[str, Any]]:
+    """方案列表（创建时间倒序）：一次带出建议数/已核验数，避免前端逐条打详情。"""
+    rows = db.execute(
+        select(Plan, Customer)
+        .join(Customer, Customer.id == Plan.customer_id)
+        .where(Plan.org_id == org_id)
+        .order_by(Plan.created_at.desc())
+        .limit(limit)
+    ).all()
+    if not rows:
+        return []
+    plan_ids = [plan.id for plan, _customer in rows]
+    stats = db.execute(
+        select(Claim.plan_id, Claim.status).where(Claim.plan_id.in_(plan_ids))
+    ).all()
+    claim_count: dict[str, int] = {}
+    verified_count: dict[str, int] = {}
+    for plan_id, status in stats:
+        claim_count[plan_id] = claim_count.get(plan_id, 0) + 1
+        if status == CLAIM_VERIFIED:
+            verified_count[plan_id] = verified_count.get(plan_id, 0) + 1
+    items: list[dict[str, Any]] = []
+    for plan, customer in rows:
+        items.append({
+            "id": plan.id,
+            "customer_name": customer.name,
+            "status": plan.status,
+            "revision_id": plan.revision_id,
+            "summary": plan.summary,
+            "refused": bool(plan.refusal_reason),
+            "refusal_reason": plan.refusal_reason,
+            "approved_by": plan.approved_by,
+            "approved_at": plan.approved_at.isoformat() if plan.approved_at else None,
+            "claim_count": claim_count.get(plan.id, 0),
+            "verified_claim_count": verified_count.get(plan.id, 0),
+            "created_at": plan.created_at.isoformat() if plan.created_at else None,
+        })
+    return items
