@@ -74,3 +74,48 @@ a { color: var(--brand-2); text-decoration: none; }
 }
 
 .shell-main { padding: 18px 22px 28px; background: var(--bg); }
+/* ---------- 通用 ---------- */
+.btn {
+  border: 1px solid var(--line); background: #fff; color: var(--ink);
+  border-radius: 8px; padding: 7px 14px; font-size: 13px; cursor: pointer;
+}
+.btn:hover { border-color: var(--brand-2); color: var(--brand-2); }
+.btn.ghost { background: transparent; }
+
+.tag {
+  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  font-size: 12px; border: 1px solid var(--line); color: var(--ink-2); background: #f7f9fc;
+}
+.tag-effective, .tag-approved { background: #e9f6ee; color: var(--ok); border-color: #cfe9da; }
+.tag-failed { background: #fbeaea; color: var(--danger); border-color: #f0cccc; }
+.tag-extracted, .tag-reviewing, .tag-draft { background: #fdf0df; color: #7a4a12; border-color: #f2dcc0; }
+
+/* ---------- 工作台 ---------- */
+.dash-loading, .dash-empty { padding: 28px; color: var(--ink-2); font-size: 13px; }
+.dash-error {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  background: #fbeaea; border: 1px solid #f0cccc; color: #7d2b2b;
+  border-radius: 10px; padding: 16px 18px;
+}
+.dash-error p { margin: 4px 0 0; }
+
+.dash-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.dash-card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.dash-card-label { font-size: 13px; color: var(--ink-2); }
+.dash-card-value { font-size: 26px; font-weight: 700; margin: 6px 0 8px; color: var(--brand); }
+.dash-card-foot { font-size: 12px; color: var(--ink-2); }
+
+.dash-panel {
+  margin-top: 18px; background: #fff; border: 1px solid var(--line);
+  border-radius: 12px; padding: 16px 18px;
+}
+.dash-panel-head { display: flex; align-items: center; justify-content: space-between; }
+.dash-panel-head h2 { margin: 0; font-size: 15px; }
+
+.dash-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+.dash-table th {
+  text-align: left; font-weight: 600; color: var(--ink-2);
+  padding: 8px 10px; border-bottom: 1px solid var(--line); background: #f7f9fc;
+}
+.dash-table td { padding: 9px 10px; border-bottom: 1px solid #eef2f6; }
+.dash-table tr:last-child td { border-bottom: none; }

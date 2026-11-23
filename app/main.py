@@ -61,9 +61,9 @@ def create_app() -> FastAPI:
     app.include_router(web_router, prefix="/legacy")
     # 前端：静态资源 + 服务端渲染页面（/static 与 6 个页面路由，见 app/web/views.py）
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-    # Vue 3 SPA 的构建产物（assets 由 vite 生成；未构建时跳过挂载，兜底路由会给 503 提示）
-    if (WEB_DIST / "assets").exists():
-        app.mount("/assets", StaticFiles(directory=str(WEB_DIST / "assets")), name="web-assets")
+    # Vue 3 SPA 的构建产物（assets 由 vite 生成）。check_dir=False：构建产物可能晚于进程启动才生成，
+    # 不在这里抛错，重新 build 后无需重启服务；文件不存在时自然 404。
+    app.mount("/assets", StaticFiles(directory=str(WEB_DIST / "assets"), check_dir=False), name="web-assets")
 
     @app.get("/health", tags=["ops"], summary="存活检查")
     def health() -> dict:
