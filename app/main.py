@@ -9,7 +9,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import text
@@ -114,6 +114,12 @@ def create_app() -> FastAPI:
         }
 
     # 必须最后注册：catch-all 会把「注册在它之后的路由」全部吞掉（/health 就曾因此变成 503）
+    # 必须最后注册：catch-all 会把「注册在它之后的路由」全部吞掉（/health 就曾因此变成 503）
+    @app.get("/legacy", include_in_schema=False)
+    def legacy_root_redirect():
+        # /legacy（无尾斜杠）不该 404：浏览器手输地址时定向到正式路径
+        return RedirectResponse("/legacy/", status_code=307)
+
     @app.get("/{path:path}", include_in_schema=False)
     def spa_fallback(path: str):
         if path.startswith(_RESERVED_PREFIXES):
@@ -121,6 +127,11 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404)
         index_html = WEB_DIST / "index.html"
         if not index_html.exists():
+            # 没构建前端时，旧版页面（/legacy/*）里的绝对链接 /reports 不应掉进 503 死胡同：
+            # 前 4 个页面在旧版里都有对应页，直接 302 到 /legacy/ 同名路径，回滚兜底才真的可用。
+            head = path.split("/", 1)[0]
+            if head in ("reports", "plans", "search", "guidelines"):
+                return RedirectResponse(f"/legacy/{path}", status_code=307)
             raise HTTPException(
                 status_code=503,
                 detail="前端未构建：请先在 web/ 目录执行 `npm install && npm run build`（或临时访问 /legacy/ 使用旧版页面）",

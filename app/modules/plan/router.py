@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -33,7 +33,7 @@ class RejectIn(BaseModel):
 
 @router.get("", summary="方案列表（SPA 表格用，按创建时间倒序）")
 def list_plans(
-    limit: int = 200,
+    limit: int = Query(200, ge=1, le=500),
     db: Session = Depends(get_db),
     org_id: str = Depends(get_org_id),
 ) -> dict:

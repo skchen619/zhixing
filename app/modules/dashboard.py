@@ -48,7 +48,9 @@ def overview(db: Session, *, org_id: str) -> dict:
             .group_by(Plan.status)
         ).all()
     )
-    verified, total = db.execute(
+    # 注意顺序：select 的第一列是 count(*)=总数，第二列才是 verified 的 sum。
+    # 之前写反过（verified/total 互换），会让工作台显示「已核验 3 / 共 2 条」这种 150% 的荒谬数字。
+    total, verified = db.execute(
         select(
             func.count(),
             func.coalesce(

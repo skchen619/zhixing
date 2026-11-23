@@ -174,12 +174,25 @@ describe('报告核对页', () => {
     const corrected = items.find((item) => item.action === 'corrected')
     const adopted = items.find((item) => item.action === 'adopted')
     expect(corrected?.metric_code).toBe('sbp')
-    expect(corrected?.corrected_value).toBe(152)
+    expect(corrected?.value_num).toBe(152)
     expect(corrected?.row_version).toBe(1)
     expect(adopted?.metric_code).toBe('dbp')
     expect(adopted?.row_version).toBe(1)
   })
 
+
+  it('指标值被清空时拒绝提交，不会静默按 0 纠偏', async () => {
+    const wrapper = await mountReady()
+    const inputs = wrapper.findAll('input[data-role="metric-value"]')
+    await inputs[0].setValue('')
+
+    const saveButton = wrapper.findAll('button').find((button) => button.text().includes('保存核对结果'))
+    await saveButton!.trigger('click')
+    await flushPromises()
+
+    expect(reviewMetricsMock).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('不能为空')
+  })
   it('乐观锁冲突（409）提示刷新而不是静默失败', async () => {
     reviewMetricsMock.mockRejectedValue(new ApiError(409, 'INVALID_STATE', '该指标已被他人修改，请刷新'))
     const wrapper = await mountReady()

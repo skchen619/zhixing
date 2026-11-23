@@ -13,7 +13,7 @@ const session = useSessionStore()
 const activePath = computed(
   () => NAV_ITEMS.find((item) => isNavActive(item.path, route.path))?.path ?? '',
 )
-const pageTitle = computed(() => (route.meta.title as string | undefined) ?? '知衡')
+const pageTitle = computed(() => (route.meta?.title as string | undefined) ?? '知衡')
 
 function onSelect(path: string) {
   if (path !== route.path) void router.push(path)

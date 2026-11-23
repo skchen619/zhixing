@@ -31,7 +31,7 @@ export const intakeApi = {
   confirmBasic(id: string, payload: { name: string; gender: string; birth_date?: string; report_date?: string }) {
     return api.post<ReportDetail>(`/api/v1/intake/reports/${id}/confirm-basic`, payload)
   },
-  reviewMetrics(id: string, items: { metric_code: string; action: string; corrected_value?: number | null; row_version?: number }[]) {
+  reviewMetrics(id: string, items: { metric_code: string; action: string; value_num?: number | null; row_version?: number }[]) {
     return api.put<ReportDetail>(`/api/v1/intake/reports/${id}/metrics`, { items })
   },
   confirmEffective(id: string) {

@@ -215,3 +215,17 @@ def test_reparse_endpoint_404_for_unknown_report(client):
     response = client.post("/api/v1/intake/reports/rep_missing/reparse")
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "NOT_FOUND"
+def test_dashboard_citation_counts_not_reversed(db, org_id):
+    """overview 的「已核验/总数」不能取反（曾把 3 条 claim 显示成 verified=3,total=2）。"""
+    from app.modules.dashboard import overview
+
+    data = overview(db, org_id=org_id)
+    citation = data["citation"]
+    assert citation["verified"] <= citation["total"], "已验证数不可能大于总数（说明解包顺序反了）"
+    assert 0.0 <= citation["ratio"] <= 1.0
+
+
+def test_plans_limit_is_validated(client):
+    """SPA 传非法 limit 应该 422，而不是把整库都拉出来。"""
+    response = client.get("/api/v1/plans?limit=9999")
+    assert response.status_code == 422

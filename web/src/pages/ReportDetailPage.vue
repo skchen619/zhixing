@@ -115,13 +115,24 @@ function isChanged(row: MetricRow) {
 
 async function saveMetrics() {
   actionError.value = ''
+  // 空值/非数字不能静默按 0 提交：那等于把一项指标改成 0，下游判定和方案都会跟着错
+  const invalid = metrics.value.find((row) => {
+    if (!isChanged(row)) return false
+    const raw = String(drafts[row.metric_code] ?? '').trim()
+    return raw === '' || Number.isNaN(Number(raw))
+  })
+  if (invalid) {
+    actionError.value = `指标「${invalid.name_cn || invalid.metric_code}」的采纳值不能为空或非数字`
+    return
+  }
   busy.value = 'metrics'
   const items = metrics.value.map((row) => {
     if (isChanged(row)) {
       return {
         metric_code: row.metric_code,
         action: 'corrected',
-        corrected_value: Number(drafts[row.metric_code]),
+        // 后端 MetricReviewItem 的字段名是 value_num（不是 corrected_value）
+        value_num: Number(drafts[row.metric_code]),
         row_version: row.row_version,
       }
     }
