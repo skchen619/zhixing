@@ -9,6 +9,7 @@ vi.mock('@/api/endpoints', () => ({
   planApi: { answerability: (...args: unknown[]) => answerabilityMock(...args) },
 }))
 
+import { ApiError } from '@/api/client'
 import SearchPage from '@/pages/SearchPage.vue'
 
 const SEARCH_RESULT = {
@@ -86,6 +87,22 @@ describe('检索调试台', () => {
     expect(text).toContain('POLICY_DENIED')
   })
 
+
+  it('模型服务不可用（MODEL_UNAVAILABLE）时给出网络提示与重试按钮', async () => {
+    searchMock.mockRejectedValue(new ApiError(503, 'MODEL_UNAVAILABLE', '向量化请求失败: [Errno 11001] getaddrinfo failed'))
+    const wrapper = await mountReady()
+    await runQuery(wrapper)
+
+    expect(wrapper.text()).toContain('模型服务暂时不可用')
+    expect(wrapper.text()).toContain('重试')
+
+    searchMock.mockResolvedValueOnce(SEARCH_RESULT)
+    const retry = wrapper.findAll('button').find((item) => item.text().includes('重试'))
+    await retry!.trigger('click')
+    await flushPromises()
+    expect(searchMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('控制精制碳水')
+  })
   it('检索失败显示错误而不是空白', async () => {
     searchMock.mockRejectedValue(new Error('后端 500'))
     const wrapper = await mountReady()

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
+import { ApiError } from '@/api/client'
 import { kbApi, planApi } from '@/api/endpoints'
 import type { AnswerabilityResult, SearchResult } from '@/api/types'
 
@@ -9,6 +10,8 @@ const result = ref<SearchResult | null>(null)
 const admission = ref<AnswerabilityResult | null>(null)
 const loading = ref('')
 const error = ref('')
+const errorCode = ref('')
+const lastAction = ref<'' | 'search' | 'admission'>('')
 const hint = ref('')
 
 const QUICK_QUERIES = [
@@ -22,45 +25,72 @@ const GATE_TEXT: Record<string, string> = {
   evidence: '证据闸门',
 }
 
+/** 网络/DNS/供应商不可用时的可操作提示（原始报错仍保留在下方小字里，方便排查）。 */
+const errorHint = computed(() => {
+  if (errorCode.value === 'MODEL_UNAVAILABLE') {
+    return '模型服务暂时不可用（网络或 DNS 异常）。可稍后重试；离线演示请把 .env 的 LLM_PROVIDER 设为 fake。'
+  }
+  if (errorCode.value === 'NO_EVIDENCE' || errorCode.value === 'CITATION_INVALID') {
+    return '知识库证据不足：这是产品预期的拒答路径，不是系统故障。'
+  }
+  return ''
+})
+
 function score(value: number | null | undefined): string {
   return Number(value ?? 0).toFixed(3)
 }
 
-async function search() {
+function resetError() {
   hint.value = ''
   error.value = ''
+  errorCode.value = ''
+}
+
+function captureError(exc: unknown) {
+  error.value = exc instanceof Error ? exc.message : String(exc)
+  errorCode.value = exc instanceof ApiError ? exc.code : ''
+}
+
+async function search() {
+  resetError()
   admission.value = null
   if (!query.value.trim()) {
     hint.value = '请输入查询内容'
     return
   }
+  lastAction.value = 'search'
   loading.value = 'search'
   try {
     result.value = await kbApi.search(query.value.trim())
   } catch (exc) {
     result.value = null
-    error.value = exc instanceof Error ? exc.message : String(exc)
+    captureError(exc)
   } finally {
     loading.value = ''
   }
 }
 
 async function checkAdmission() {
-  hint.value = ''
-  error.value = ''
+  resetError()
   if (!query.value.trim()) {
     hint.value = '请输入查询内容'
     return
   }
+  lastAction.value = 'admission'
   loading.value = 'admission'
   try {
     admission.value = await planApi.answerability(query.value.trim())
   } catch (exc) {
     admission.value = null
-    error.value = exc instanceof Error ? exc.message : String(exc)
+    captureError(exc)
   } finally {
     loading.value = ''
   }
+}
+
+function retry() {
+  if (lastAction.value === 'admission') void checkAdmission()
+  else void search()
 }
 
 function useQuick(item: string) {
@@ -98,7 +128,14 @@ function useQuick(item: string) {
         </button>
       </div>
       <div v-if="hint" class="alert info">{{ hint }}</div>
-      <div v-if="error" class="alert danger">请求失败：{{ error }}</div>
+      <div v-if="error" class="alert danger">
+        <div>
+          <strong>请求失败</strong>
+          <div v-if="errorHint" class="small">{{ errorHint }}</div>
+          <div class="small muted">{{ error }}</div>
+        </div>
+        <button v-if="lastAction" class="btn ghost" style="margin-left: 12px; flex: 0 0 auto" @click="retry">重试</button>
+      </div>
     </div>
 
     <div v-if="admission" class="panel">
