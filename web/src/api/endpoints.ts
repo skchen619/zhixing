@@ -71,6 +71,9 @@ export const kbApi = {
   search(query: string, topK?: number): Promise<SearchResult> {
     return api.post<SearchResult>('/api/v1/kb/search', { query, top_k: topK ?? null })
   },
+  ingestGuideline(payload: { title: string; version: string; text: string; publisher?: string }): Promise<{ id: string; chunk_count: number }> {
+    return api.post<{ id: string; chunk_count: number }>('/api/v1/kb/guidelines', payload)
+  },
 }
 
 export const dashboardApi = {

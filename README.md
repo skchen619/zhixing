@@ -84,7 +84,7 @@ python scripts/eval_citation.py --dataset data/eval/base --limit 5  # 端到端�
 python scripts/eval_external.py  # 外部版式巡检（默认跑课程包 15 份别的报告，验证不是只认自家格式）
 python scripts/cost_report.py    # 成本/延迟报表（按任务类型聚合 ai_trace）
 python scripts/smoke_e2e.py      # 一条命令跑通「上传→门禁→检索→方案→签发→评测」
-pytest -q                        # 全部测试（94 个，离线可跑）
+pytest -q                        # 后端测试（112 个，离线可跑）\ncd web && npm test               # 前端测试（44 个，vitest）
 ```
 
 ## 实测基线（`LLM_PROVIDER=qwen`，qwen-plus + text-embedding-v3，20 条评测用例）
@@ -113,7 +113,7 @@ pytest -q                        # 全部测试（94 个，离线可跑）
 
 ## 前端（Vue 3 SPA）
 
-> 正在从 Jinja2 SSR 迁移到 Vue 3 SPA（`web/`）；迁移期间旧页面仍在 `/legacy/*` 可访问。
+> 已从 Jinja2 SSR 迁移到 Vue 3 SPA（`web/`，Vue3 + TS + Vite + Pinia + Element Plus）。旧页面保留在 `/legacy/*` 作回滚兜底。
 
 ```bash
 # 首次 / 每次前端代码变更后：构建产物（不入库）
