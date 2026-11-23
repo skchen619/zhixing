@@ -6,9 +6,10 @@ const getPlanMock = vi.fn()
 const approveMock = vi.fn()
 const rejectMock = vi.fn()
 
+const pushMock = vi.fn()
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: 'pln_1' }, path: '/plans/pln_1' }),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: pushMock }),
 }))
 
 vi.mock('@/api/endpoints', () => ({
@@ -78,6 +79,17 @@ describe('方案列表', () => {
     expect(text).toContain('2/3')  // verified/claim
     const links = wrapper.findAll('a[href^="/plans/"]')
     expect(links.length).toBe(2)
+  })
+
+  it('每行有显式「查看方案」按钮，点它进入详情', async () => {
+    pushMock.mockReset()
+    const wrapper = await mountReady(PlansPage)
+
+    const buttons = wrapper.findAll('button').filter((item) => item.text().includes('查看方案'))
+    expect(buttons.length, '每行都要有显式入口，不能只靠点客户名').toBe(2)
+
+    await buttons[0].trigger('click')
+    expect(pushMock).toHaveBeenCalledWith('/plans/pln_1')
   })
 
   it('空列表给出空态', async () => {

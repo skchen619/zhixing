@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import { planApi } from '@/api/endpoints'
 import type { PlanListItem } from '@/api/types'
 import { formatDateTime, planStatusText } from '@/utils/format'
 
+const router = useRouter()
 const rows = ref<PlanListItem[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -22,6 +24,10 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+function openPlan(row: PlanListItem) {
+  void router.push(`/plans/${row.id}`)
 }
 
 onMounted(load)
@@ -52,6 +58,7 @@ onMounted(load)
           <th>签发人</th>
           <th>创建时间</th>
           <th>摘要</th>
+          <th>操作</th>
         </tr>
       </thead>
       <tbody>
@@ -67,6 +74,9 @@ onMounted(load)
           <td class="muted">{{ row.approved_by || '—' }}</td>
           <td class="muted">{{ formatDateTime(row.created_at) }}</td>
           <td class="muted">{{ row.summary || row.refusal_reason || '—' }}</td>
+          <td>
+            <button class="btn primary" @click="openPlan(row)">查看方案</button>
+          </td>
         </tr>
       </tbody>
     </table>
