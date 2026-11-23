@@ -9,7 +9,8 @@ import datetime as dt
 
 import pytest
 
-PAGES = ["/", "/reports", "/search", "/plans", "/guidelines"]
+# Vue SPA 接管 / 之后，旧 Jinja2 页面统一挪到 /legacy/*（回滚兜底），这些用例继续守着旧版
+PAGES = ["/legacy/", "/legacy/reports", "/legacy/search", "/legacy/plans", "/legacy/guidelines"]
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -33,7 +34,7 @@ def test_static_assets_served(client):
 
 
 def test_unknown_report_returns_404(client):
-    response = client.get("/reports/rep_does_not_exist")
+    response = client.get("/legacy/reports/rep_does_not_exist")
     assert response.status_code == 404
 
 
@@ -56,7 +57,7 @@ def test_full_gate_flow_through_pages(client):
     assert upload.status_code == 200, upload.text
     report_id = upload.json()["report_id"]
 
-    page = client.get(f"/reports/{report_id}")
+    page = client.get(f"/legacy/reports/{report_id}")
     assert page.status_code == 200
     assert "门禁 1" in page.text and "门禁 2" in page.text
     assert "空腹血糖" in page.text or "指标" in page.text
@@ -71,25 +72,25 @@ def test_full_gate_flow_through_pages(client):
     ok = client.post(f"/api/v1/intake/reports/{report_id}/confirm-basic",
                      json={"name": basic.get("name") or "测试客户", "gender": basic.get("gender") or "unknown"})
     assert ok.status_code == 200, ok.text
-    assert "门禁 2" in client.get(f"/reports/{report_id}").text
+    assert "门禁 2" in client.get(f"/legacy/reports/{report_id}").text
 
     # 门禁 2
     items = [{"metric_code": m["metric_code"], "action": "adopted"} for m in metrics]
     reviewed = client.put(f"/api/v1/intake/reports/{report_id}/metrics", json={"items": items})
     assert reviewed.status_code == 200, reviewed.text
-    assert "门禁 3" in client.get(f"/reports/{report_id}").text
+    assert "门禁 3" in client.get(f"/legacy/reports/{report_id}").text
 
     # 门禁 3
     effective = client.post(f"/api/v1/intake/reports/{report_id}/confirm-effective")
     assert effective.status_code == 200, effective.text
-    page = client.get(f"/reports/{report_id}")
+    page = client.get(f"/legacy/reports/{report_id}")
     assert "本修订已生效" in page.text
 
     # 生成方案 → 方案页（可能是草稿，也可能是拒答；两种都要能渲染）
     generated = client.post("/api/v1/plans/generate", json={"revision_id": revision["id"]})
     assert generated.status_code in (200, 201), generated.text
     plan = generated.json()
-    plan_page = client.get(f"/plans/{plan['id']}")
+    plan_page = client.get(f"/legacy/plans/{plan['id']}")
     assert plan_page.status_code == 200
     assert plan["id"] in plan_page.text
     if plan.get("refusal_reason"):
@@ -100,6 +101,6 @@ def test_full_gate_flow_through_pages(client):
 
 def test_plan_page_shows_refusal_or_claims(client):
     """列表页至少要能渲染；有数据时表头必须存在（避免空数组把 for 循环写挂）。"""
-    response = client.get("/plans")
+    response = client.get("/legacy/plans")
     assert response.status_code == 200
     assert "干预方案" in response.text

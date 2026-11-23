@@ -111,7 +111,23 @@ pytest -q                        # 全部测试（94 个，离线可跑）
 > 详细口径与「这些数字怎么被推翻/复现」见 [docs/EVAL.md](docs/EVAL.md)。
 
 
-## 前端（零构建，服务端渲染）
+## 前端（Vue 3 SPA）
+
+> 正在从 Jinja2 SSR 迁移到 Vue 3 SPA（`web/`）；迁移期间旧页面仍在 `/legacy/*` 可访问。
+
+```bash
+# 首次 / 每次前端代码变更后：构建产物（不入库）
+cd web
+npm install          # 只首次
+npm run build        # 产出 web/dist，FastAPI 自动托管 / 与 /assets
+
+# 开发模式（两个终端）：后端 8000 + 前端 5173（/api 走代理，免 CORS）
+npm run dev
+```
+
+构建产物存在时，`/` 返回 SPA；不存在时 `/` 返回 503 并提示构建命令，`/legacy/` 仍可用。
+
+## 旧版前端（Jinja2 SSR，保留作回滚兜底）
 
 启动服务后直接打开 **http://127.0.0.1:8000/** 就是管理后台，不需要 `npm install`、不需要构建：
 

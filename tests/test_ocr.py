@@ -283,7 +283,7 @@ def test_web_report_page_marks_ocr(client, monkeypatch):
     assert upload.status_code == 200, upload.text
     report_id = upload.json()["report_id"]
 
-    page = client.get(f"/reports/{report_id}")
+    page = client.get(f"/legacy/reports/{report_id}")
     assert page.status_code == 200
     assert "OCR" in page.text, "详情页必须标注 OCR 来源"
     assert "识别" in page.text
@@ -402,7 +402,7 @@ def test_failed_ocr_report_page_shows_error_hint(client, db, org_id, monkeypatch
     report = db.scalar(select(ExamReport).order_by(ExamReport.created_at.desc()).limit(1))
     assert report is not None and report.error_code == ErrorCode.OCR_UNAVAILABLE
 
-    page = client.get(f"/reports/{report.id}")
+    page = client.get(f"/legacy/reports/{report.id}")
     assert page.status_code == 200
     assert "OCR_UNAVAILABLE" in page.text, "失败页要能看见错误码"
     assert "尚未启用 OCR" in page.text or "DASHSCOPE_API_KEY" in page.text, "失败页要给人话建议"

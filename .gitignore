@@ -14,3 +14,9 @@ data/eval/
 Thumbs.db
 pip-build-*/
 pip-*/
+
+# 前端（Vue 3 SPA）：依赖与构建产物都不入库；package-lock.json 入库保证可复现
+web/node_modules/
+web/dist/
+web/.vite/
+web/coverage/

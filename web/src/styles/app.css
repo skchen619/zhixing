@@ -1,0 +1,30 @@
+:root {
+  --brand: #1f3864;
+  --brand-2: #2e5c8a;
+  --ink: #1f2d3d;
+  --ink-2: #5a6b7c;
+  --bg: #f5f7fa;
+  --line: #dce3ea;
+  --ok: #2e8b57;
+  --warn: #d98324;
+  --danger: #b53b3b;
+  --info: #3c7dbf;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+a { color: var(--brand-2); text-decoration: none; }
+
+.page-placeholder {
+  padding: 48px;
+}
+.page-placeholder h1 { margin: 0 0 8px; font-size: 22px; }
+.muted { color: var(--ink-2); font-size: 13px; }

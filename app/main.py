@@ -8,14 +8,15 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import text
 
 from app.api.routes import api_router
 from app.core import bootstrap
-from app.core.config import settings
+from app.core.config import PROJECT_ROOT, settings
 from app.core.db import engine
 from app.core.errors import AppError
 from app.core.storage import get_storage
@@ -25,6 +26,11 @@ from app.web.views import router as web_router
 
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("zhixing")
+
+# 前端构建产物（Vue 3 SPA）。不入库；演示/测试前需要 `npm run build`。
+WEB_DIST = PROJECT_ROOT / "web" / "dist"
+# 这些前缀由后端自己处理，SPA 兜底路由不能把它们吞成 index.html
+_RESERVED_PREFIXES = ("api/", "health", "docs", "openapi.json", "legacy", "static", "assets")
 
 
 @asynccontextmanager
@@ -51,9 +57,13 @@ def create_app() -> FastAPI:
     allowed_hosts = [host.strip() for host in settings.trusted_hosts.split(",") if host.strip()]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts or ["127.0.0.1", "localhost"])
     app.include_router(api_router)
+    # 旧版 Jinja2 页面挪到 /legacy/*：换 SPA 期间保留一个版本做回滚兜底，验收后再决定是否删除
+    app.include_router(web_router, prefix="/legacy")
     # 前端：静态资源 + 服务端渲染页面（/static 与 6 个页面路由，见 app/web/views.py）
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-    app.include_router(web_router)
+    # Vue 3 SPA 的构建产物（assets 由 vite 生成；未构建时跳过挂载，兜底路由会给 503 提示）
+    if (WEB_DIST / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=str(WEB_DIST / "assets")), name="web-assets")
 
     @app.get("/health", tags=["ops"], summary="存活检查")
     def health() -> dict:
@@ -102,6 +112,20 @@ def create_app() -> FastAPI:
             "traces": {"count": traces[0], "cost_cny": round(traces[1], 4),
                        "avg_latency_ms": round(traces[2], 1)},
         }
+
+    # 必须最后注册：catch-all 会把「注册在它之后的路由」全部吞掉（/health 就曾因此变成 503）
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa_fallback(path: str):
+        if path.startswith(_RESERVED_PREFIXES):
+            # 保留前缀下的未知路径就该 404，不能拿 index.html 假装 200（否则 /api/typo 会变成前端页面）
+            raise HTTPException(status_code=404)
+        index_html = WEB_DIST / "index.html"
+        if not index_html.exists():
+            raise HTTPException(
+                status_code=503,
+                detail="前端未构建：请先在 web/ 目录执行 `npm install && npm run build`（或临时访问 /legacy/ 使用旧版页面）",
+            )
+        return FileResponse(index_html)
 
     return app
 
