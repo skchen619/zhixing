@@ -334,3 +334,73 @@ def test_same_file_two_orgs_get_independent_reports_and_jobs(db, org_id, make_re
     assert job_a.id != job_b.id, "job 幂等键必须按机构隔离，不能跨机构复用"
     assert job_b.related_id == report_b.id
     assert report_b.status != "uploaded", "B 机构的报告也必须被自己的 job 解析，而不是停在 uploaded"
+
+# ---------------------------------------------------------------------------
+# 基础信息：「标签行 / 值行」竖排版式（外部报告常见，如 11_叶嘉禾）
+# ---------------------------------------------------------------------------
+VERTICAL_BASIC_TEXT = """康衡合成测试体检中心
+软件输入验证资料 · 非真实患者
+SYN-EXAM-20260907-011 | 叶嘉禾（虚构）
+第 1 页 / 共 2 页
+综合健康体检报告
+合成测试样本 11 / 报告编号 SYN-EXAM-20260907-011
+一、客户基本信息
+姓名
+叶嘉禾
+性别 / 年龄
+女 / 58岁
+出生日期
+1968-01-27
+体检日期
+2026-09-07
+客户编号
+SYN-CUSTOMER-011
+报告日期
+2026-09-08
+二、24项检测指标
+第1-12项
+"""
+
+
+def test_parse_basic_vertical_label_layout():
+    """标签与值分行时，姓名/性别/出生日期/体检日期都要抽到（不能只抽到姓名）。"""
+    from app.modules.intake import rules
+
+    basic = rules.parse_basic([VERTICAL_BASIC_TEXT])
+
+    assert basic.name == "叶嘉禾"
+    assert basic.gender == "female", "「性别 / 年龄」换行后跟「女 / 58岁」这种版式要能识别"
+    assert basic.birth_date is not None and str(basic.birth_date) == "1968-01-27"
+    assert basic.report_date is not None and str(basic.report_date) == "2026-09-07"
+    assert basic.confidence == 1.0
+
+
+def test_extraction_failure_report_is_reparsed_on_reupload(db, org_id):
+    """EXTRACTION_FAILED（指标不足）的旧报告：同一文件重传要能重跑，而不是永远拿旧失败记录。
+
+    背景：库里 11-21 之前建的失败报告是旧版本流水线产出的；修好规则后用户会「重新上传」，
+    如果 EXTRACTION_FAILED 不在可重试集合里，重传只会命中幂等、永远不变。
+    """
+    from app.core.errors import AppError
+
+    thin_report = """健康体检报告
+姓名：林知远    性别：男    体检日期：2026-09-01
+空腹血糖(FBG) 7.32 mmol/L 3.9-6.1 偏高
+甘油三酯(TG) 2.15 mmol/L 0.00-1.70 ↑
+"""
+    data = _render_pdf(thin_report)
+    with pytest.raises(AppError):
+        _upload(db, org_id, data)
+    db.rollback()
+
+    report = db.scalar(select(ExamReport).order_by(ExamReport.created_at.desc()).limit(1))
+    assert report is not None and report.error_code == "EXTRACTION_FAILED"
+    job = db.scalar(select(Job).where(Job.related_id == report.id))
+    attempts_before = max(stage.attempts for stage in job.stages)
+
+    with pytest.raises(AppError):
+        _upload(db, org_id, data)  # 重传同一文件
+    db.rollback()
+    db.refresh(job)
+    attempts_after = max(stage.attempts for stage in job.stages)
+    assert attempts_after > attempts_before, "重传应触发重跑（受 MAX_REPARSE_ATTEMPTS 上限约束）"

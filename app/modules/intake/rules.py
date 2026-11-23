@@ -116,13 +116,17 @@ _LEADING_NOISE_RE = re.compile(r"^[\s:：,，;；、)）\]】\-—–]*")
 _LEADING_PAREN_RE = re.compile(r"^[（(][^（）()]{0,30}[）)]")
 _NUMBER_HINT_RE = re.compile(r"(?<![\d.])-?\d")
 
-# 基础信息：标签 + 值。中文报告里「标签：值」和「标签 值」两种写法都常见。
+# 基础信息：标签 + 值。中文报告里「标签：值」和「标签 值」两种写法都常见；
+# 还有一种「标签独占一行、值在下一行」的竖排版式（外部报告很常见），靠 \s* 跨行匹配也能吃住。
 _DATE_PATTERN = r"(?P<date>\d{4}\s*[-/.年]\s*\d{1,2}\s*[-/.月]\s*\d{1,2}\s*日?)"
 _NAME_RE = re.compile(r"(?:姓名|受检人|客户姓名|体检人)\s*[:：]?\s*(?P<name>[\u4e00-\u9fff·]{2,8})")
-_GENDER_RE = re.compile(r"(?:性别)\s*[:：]?\s*(?P<gender>男|女)")
+# 「性别 / 年龄」这种合并标签，值在下一行（如「女 / 58岁」）——必须允许中间的「/ 年龄」部分
+_GENDER_RE = re.compile(r"(?:性别)\s*(?:[/／]\s*年龄)?\s*[:：]?\s*(?P<gender>男|女)")
 _BIRTH_RE = re.compile(r"(?:出生日期|出生年月|出生|生日)\s*[:：]?\s*" + _DATE_PATTERN)
 _REPORT_DATE_RE = re.compile(r"(?:体检日期|检查日期|报告日期|采样日期|采集日期|检测日期)\s*[:：]?\s*" + _DATE_PATTERN)
 _COMPACT_DATE_RE = re.compile(r"(?<!\d)(?P<date>\d{4})(?P<month>\d{2})(?P<day>\d{2})(?!\d)")
+# 基础信息区的结束标记：进到指标表之后就不该再去匹配姓名/日期，避免正文误命中
+_BASIC_STOP_RE = re.compile(r"(?:检测指标|检验结果|检验项目|检查项目|二、)")
 
 # 医生结论/建议：AI 只做原文抽取，不改写
 # 结论/建议区起始行。真实报告里这几类抬头都常见：影像报告写「超声提示」「检查结论」，
@@ -396,12 +400,32 @@ def parse_metrics(pages: list[str], *, metric_dict: list[dict[str, Any]] | None 
     return list(best.values())
 
 
-def parse_basic(pages: list[str]) -> BasicField:
-    """抽姓名/性别/出生日期/体检日期。只在每页前若干行里找，避免正文误命中。"""
-    head_lines: list[str] = []
+def _basic_head(pages: list[str]) -> str:
+    """取「基础信息区」文本：从页首到第一个指标表/章节标记为止，最多 40 行。
+
+    为什么不用固定前 12 行：竖排基础信息（标签行 + 值行）会把日期挤到第 15 行之后。
+    """
+    lines: list[str] = []
     for text in pages[:2]:
-        head_lines.extend((text or "").splitlines()[:12])
-    head = "\n".join(head_lines)
+        for line in (text or "").splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if _BASIC_STOP_RE.search(stripped):
+                return "\n".join(lines)
+            lines.append(stripped)
+            if len(lines) >= 40:
+                return "\n".join(lines)
+    return "\n".join(lines)
+
+
+def parse_basic(pages: list[str]) -> BasicField:
+    """抽姓名/性别/出生日期/体检日期。只在每页「基础信息区」里找，避免正文误命中。
+
+    注意窗口不能只取前 12 行：外部报告的基础信息常是「标签一行、值一行」的竖排，
+    姓名在第 9-10 行、出生日期/体检日期要到第 13-16 行，窗口太窄会把日期整段漏掉（11_叶嘉禾 案例）。
+    """
+    head = _basic_head(pages)
 
     name = None
     name_match = _NAME_RE.search(head)

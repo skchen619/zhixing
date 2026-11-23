@@ -51,6 +51,10 @@ RETRYABLE_ERROR_CODES = frozenset({
     ErrorCode.OCR_FAILED,
     ErrorCode.OCR_EMPTY,
     ErrorCode.PARSE_FAILED,
+    # 指标不足（EXTRACTION_FAILED）也允许重跑：旧版本流水线（或旧数据）在规则升级后
+    # 重传同一文件应当有机会重新抽取，否则用户会永远拿到那份旧失败记录。
+    # 次数受 MAX_REPARSE_ATTEMPTS 约束，不会无限重跑。
+    ErrorCode.EXTRACTION_FAILED,
 })
 JOB_DONE_STATUSES = frozenset({"succeeded", "skipped"})
 
