@@ -83,12 +83,16 @@ a { color: var(--brand-2); text-decoration: none; }
 .btn.ghost { background: transparent; }
 
 .tag {
-  display: inline-block; padding: 2px 9px; border-radius: 999px;
-  font-size: 12px; border: 1px solid var(--line); color: var(--ink-2); background: #f7f9fc;
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 1px 8px; border-radius: 6px; white-space: nowrap;
+  font-size: 12px; line-height: 18px; font-weight: 500;
+  border: 1px solid var(--line); color: var(--ink-2); background: #f7f9fc;
 }
 .tag-effective, .tag-approved { background: #e9f6ee; color: var(--ok); border-color: #cfe9da; }
 .tag-failed { background: #fbeaea; color: var(--danger); border-color: #f0cccc; }
-.tag-extracted, .tag-reviewing, .tag-draft { background: #fdf0df; color: #7a4a12; border-color: #f2dcc0; }
+.tag-extracted, .tag-reviewing { background: #fdf0df; color: #7a4a12; border-color: #f2dcc0; }
+/* 草稿=尚未签发，用中性蓝区分于「待核对」的橙色；方形小徽章比药丸更像状态标签而不是按钮 */
+.tag-draft { background: #eef5fc; color: var(--brand-2); border-color: #cfe2f6; }
 
 /* ---------- 工作台 ---------- */
 .dash-loading, .dash-empty { padding: 28px; color: var(--ink-2); font-size: 13px; }
@@ -145,8 +149,14 @@ a { color: var(--brand-2); text-decoration: none; }
 .empty-panel { color: var(--ink-2); }
 
 .data-table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 13px; }
-.data-table th { text-align: left; font-weight: 600; color: var(--ink-2); background: #f7f9fc; padding: 10px 12px; border-bottom: 1px solid var(--line); }
-.data-table td { padding: 10px 12px; border-bottom: 1px solid #eef2f6; vertical-align: top; }
+.data-table th {
+  text-align: left; font-weight: 600; color: var(--ink-2);
+  background: #f7f9fc; padding: 10px 12px; border-bottom: 1px solid var(--line);
+  white-space: nowrap;  /* 表头不许竖排成「客/户」 */
+}
+.data-table td { padding: 10px 12px; border-bottom: 1px solid #eef2f6; vertical-align: middle; }
+.data-table td:first-child { white-space: nowrap; }
+.data-table td:last-child { white-space: nowrap; }
 .data-table tr:last-child td { border-bottom: none; }
 .data-table .small { font-size: 12px; }
 /* ---------- 报告核对页 ---------- */
@@ -218,3 +228,5 @@ code {
   padding: 8px 10px; font-size: 13px; resize: vertical; font-family: inherit; outline: none;
 }
 .dialog textarea:focus { border-color: var(--brand-2); }
+/* 表格内的操作按钮要紧凑，别把行高撑起来 */
+.data-table .btn { padding: 4px 12px; font-size: 12px; border-radius: 7px; }

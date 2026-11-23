@@ -54,7 +54,7 @@ onMounted(load)
         <tr>
           <th>客户</th>
           <th>状态</th>
-          <th>建议（可核验/总数）</th>
+          <th>建议（核验/总）</th>
           <th>签发人</th>
           <th>创建时间</th>
           <th>摘要</th>
