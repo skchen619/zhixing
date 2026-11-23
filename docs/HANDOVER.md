@@ -1,6 +1,6 @@
 # 交接摘要（HANDOVER）
 
-> 一页纸版本：给未来的自己 / 面试官 / 接手的人。当前交付点见 `git tag`（`v0.2.0-ocr`）。
+> 一页纸版本：给未来的自己 / 面试官 / 接手的人。当前交付点见 `git tag`（最新 `v0.3.0-web`；上一版 `v0.2.0-ocr`）。
 > 更细的文档：`README.md`（能力与用法）、`docs/CONTRACTS.md`（模块契约）、
 > `docs/EVAL.md`（指标口径与天花板）、`docs/PRODUCT_MAP.md`（能力地图）。
 
@@ -62,3 +62,24 @@ cd web && npm install && npm run build   # 前端构建（首次/前端改动后
 ## 七、P1（按优先级）
 
 打卡/复评闭环 → MinIO 存储 → Celery 异步化 → 多租户与权限矩阵 → CI 回归门禁。
+
+## 八、前端（Vue 3 SPA）速查
+
+```powershell
+cd web
+npm install            # 首次
+npm run build          # 产出 web/dist；FastAPI 自动托管 / 与 /assets（构建产物不入库）
+npm test               # vitest（46 例）
+npm run dev            # 开发：5173，/api 代理到 8000
+```
+
+- 构建失败提示 `esbuild ... Access is denied`：已通过 `vite.config.ts` 固定 `ESBUILD_TMPDIR=web/.tmp` 解决；
+- 没构建时 `/` 返回 503（带提示），`/reports` 等旧链接会 307 回 `/legacy/*`；
+- 旧版页面在 `/legacy/*`：只作回滚兜底，链接仍指根路径（有构建时回 SPA，无构建时靠 307）。
+
+### 前端改版的已知遗留
+
+1. 上传「重复文件」提示会随跳转消失（应改成 `?duplicate=1` 在详情页展示横幅）；
+2. 列表接口一次拉 200 条、无分页（报告数 >500 前补）；
+3. 没有 Playwright E2E，交互靠 vitest + 人工验收；
+4. 安全复查遗留 5 条（`/docs` 与 `/health` 暴露、devDependencies advisory、演示身份、存量接口 org 过滤、CSP 的 `style-src 'unsafe-inline'`）见安全报告。
