@@ -54,7 +54,7 @@ onMounted(load)
         <tr>
           <th>客户</th>
           <th>状态</th>
-          <th>建议（核验/总）</th>
+          <th title="分子：已核验建议数；分母：建议总数">建议（已核验/总数）</th>
           <th>签发人</th>
           <th>创建时间</th>
           <th>摘要</th>
