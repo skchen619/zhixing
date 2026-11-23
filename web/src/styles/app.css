@@ -28,3 +28,49 @@ a { color: var(--brand-2); text-decoration: none; }
 }
 .page-placeholder h1 { margin: 0 0 8px; font-size: 22px; }
 .muted { color: var(--ink-2); font-size: 13px; }
+/* ---------- AppShell（侧边栏 + 顶栏） ---------- */
+.shell { min-height: 100vh; }
+
+.shell-side {
+  background: #1f3864;
+  color: #e8eef6;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 10px;
+}
+
+.brand { display: flex; align-items: center; gap: 10px; padding: 6px 10px 18px; }
+.brand-mark {
+  width: 32px; height: 32px; border-radius: 9px;
+  background: linear-gradient(135deg, #4d8bd0, #2e5c8a);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 700; color: #fff;
+}
+.brand-text { display: flex; flex-direction: column; line-height: 1.2; }
+.brand-text strong { font-size: 16px; letter-spacing: 2px; }
+.brand-text small { font-size: 11px; color: #a9bed8; }
+
+.shell-menu { background: transparent; border: none; flex: 1; }
+.shell-menu .el-menu-item {
+  color: #c9d8ea; border-radius: 8px; margin: 2px 4px; height: 40px; line-height: 40px;
+}
+.shell-menu .el-menu-item:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
+.shell-menu .el-menu-item.is-active { background: rgba(76, 139, 208, 0.28); color: #fff; font-weight: 600; }
+
+.shell-side-foot { padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.shell-side-foot a { color: #8fa9c6; }
+.shell-side-foot a:hover { color: #fff; }
+
+.shell-top {
+  background: #fff; border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 22px;
+}
+.shell-title { font-size: 16px; font-weight: 600; color: var(--ink); }
+.shell-top-right { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--ink-2); }
+.shell-top-right .user {
+  padding: 3px 10px; border-radius: 20px;
+  background: #eef3f9; color: var(--brand-2); font-weight: 500;
+}
+
+.shell-main { padding: 18px 22px 28px; background: var(--bg); }

@@ -1,24 +1,37 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
+import AppShell from './layouts/AppShell.vue'
+
 export const routes = [
-  { path: '/', name: 'dashboard', component: () => import('./pages/DashboardPage.vue'), meta: { title: '工作台' } },
-  { path: '/reports', name: 'reports', component: () => import('./pages/ReportsPage.vue'), meta: { title: '体检报告' } },
   {
-    path: '/reports/:id',
-    name: 'report-detail',
-    component: () => import('./pages/ReportDetailPage.vue'),
-    meta: { title: '报告核对' },
+    path: '/',
+    component: AppShell,
+    children: [
+      { path: '', name: 'dashboard', component: () => import('./pages/DashboardPage.vue'), meta: { title: '工作台' } },
+      { path: 'reports', name: 'reports', component: () => import('./pages/ReportsPage.vue'), meta: { title: '体检报告' } },
+      {
+        path: 'reports/:id',
+        name: 'report-detail',
+        component: () => import('./pages/ReportDetailPage.vue'),
+        meta: { title: '报告核对' },
+      },
+      { path: 'search', name: 'search', component: () => import('./pages/SearchPage.vue'), meta: { title: '检索调试台' } },
+      { path: 'plans', name: 'plans', component: () => import('./pages/PlansPage.vue'), meta: { title: '干预方案' } },
+      {
+        path: 'plans/:id',
+        name: 'plan-detail',
+        component: () => import('./pages/PlanDetailPage.vue'),
+        meta: { title: '方案详情' },
+      },
+      { path: 'guidelines', name: 'guidelines', component: () => import('./pages/GuidelinesPage.vue'), meta: { title: '指南库' } },
+      {
+        path: ':pathMatch(.*)*',
+        name: 'not-found',
+        component: () => import('./pages/NotFoundPage.vue'),
+        meta: { title: '页面不存在' },
+      },
+    ],
   },
-  { path: '/search', name: 'search', component: () => import('./pages/SearchPage.vue'), meta: { title: '检索调试台' } },
-  { path: '/plans', name: 'plans', component: () => import('./pages/PlansPage.vue'), meta: { title: '干预方案' } },
-  {
-    path: '/plans/:id',
-    name: 'plan-detail',
-    component: () => import('./pages/PlanDetailPage.vue'),
-    meta: { title: '方案详情' },
-  },
-  { path: '/guidelines', name: 'guidelines', component: () => import('./pages/GuidelinesPage.vue'), meta: { title: '指南库' } },
-  { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('./pages/NotFoundPage.vue'), meta: { title: '页面不存在' } },
 ]
 
 export const router = createRouter({
