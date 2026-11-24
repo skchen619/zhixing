@@ -242,7 +242,7 @@ docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUC
 - 审计与 PII：原件只在浏览器内存中渲染，不额外落盘、不送第三方预览服务
 ## 打卡与复评（P1 第一批）
 
-- **打卡**：已签发方案在详情页按任务打卡（完成/跳过 + 备注），同任务同天幂等；依从性 = 完成天数 / 28；
+- **打卡**：已签发方案在详情页按任务打卡（完成/跳过 + 备注），同任务同天幂等；依从性 = **不同打卡日期**的完成天数 / 28（同一天点完 28 个任务只算 1 天）；
   接口 `POST /api/v1/plans/{id}/tasks/{task_id}/checkins`、`GET /api/v1/plans/{id}/checkins`；每次打卡写审计 `plan.checkin`。
 - **复评**：`GET /api/v1/customers/{id}/review-diff` 对比该客户「上一次 vs 最新一次」已生效修订，逐指标输出 before/after/delta/trend；
   趋势按「数值到参考区间的距离」判定（改善/恶化/持平），无参考区间标「无法判断」；前端 `/customers/:id/review`。

@@ -81,6 +81,9 @@ def upsert_checkin(
         raise AppError(ErrorCode.VALIDATION_FAILED, f"打卡状态只能是 {CHECKIN_STATUSES}", 422)
     if checkin_date > dt.date.today():
         raise AppError(ErrorCode.VALIDATION_FAILED, "打卡日期不能晚于今天", 422)
+    earliest = plan.start_date or (dt.date.today() - dt.timedelta(days=90))
+    if checkin_date < earliest:
+        raise AppError(ErrorCode.VALIDATION_FAILED, f"打卡日期不能早于计划开始日期 {earliest}", 422)
     if note is not None and len(note) > 200:
         raise AppError(ErrorCode.VALIDATION_FAILED, "备注不能超过 200 字", 422)
 
@@ -103,6 +106,24 @@ def upsert_checkin(
             actor_id=actor_id,
         )
         db.add(row)
+        try:
+            db.flush()
+        except IntegrityError:
+            # 并发打卡同任务同天：唯一约束先命中（另一个请求已插入），回滚后按「更新」处理
+            db.rollback()
+            row = db.scalar(
+                select(PlanCheckin).where(
+                    PlanCheckin.plan_id == plan_id,
+                    PlanCheckin.task_id == task_id,
+                    PlanCheckin.checkin_date == checkin_date,
+                )
+            )
+            if row is None:
+                raise AppError(ErrorCode.INVALID_STATE, "打卡并发冲突，请重试", 409)
+            row.status = status
+            row.note = note
+            row.actor_id = actor_id
+            db.flush()
     else:
         row.status = status
         row.note = note
@@ -133,8 +154,11 @@ def get_checkins(db: Session, plan_id: str, *, org_id: str) -> dict[str, Any]:
     ).all()
     tasks = db.scalars(select(PlanTask).where(PlanTask.plan_id == plan.id)).all()
 
-    done = sum(1 for row in rows if row.status == PLAN_CHECKIN_DONE)
-    skipped = sum(1 for row in rows if row.status == PLAN_CHECKIN_SKIPPED)
+    # 完成率按「不同的打卡日期」算，不是按打卡行数：28 个任务同一天点完仍然只算 1 天
+    done_dates = {row.checkin_date for row in rows if row.status == PLAN_CHECKIN_DONE}
+    skipped_dates = {row.checkin_date for row in rows if row.status == PLAN_CHECKIN_SKIPPED}
+    done = len(done_dates)
+    skipped = len(skipped_dates)
     by_task: dict[str, dict[str, int]] = {
         task.id: {"done_days": 0, "skipped_days": 0} for task in tasks
     }

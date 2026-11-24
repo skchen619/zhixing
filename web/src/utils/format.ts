@@ -92,3 +92,10 @@ export const JUDGMENT_TEXT: Record<string, string> = {
   low: '偏低',
   unknown: '未知',
 }
+
+/** 客户当地日期（YYYY-MM-DD）。不能用 toISOString(): 它取 UTC，东八区 0-8 点会退一天。 */
+export function todayIso(): string {
+  const now = new Date()
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}

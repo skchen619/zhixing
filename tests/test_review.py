@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
+from sqlalchemy import select
 
 from app.core.errors import AppError
 from app.models.base import utcnow
@@ -165,3 +166,68 @@ def test_review_api_endpoints(client, db, org_id):
     assert diff.status_code == 200, diff.text
     assert diff.json()["available"] is True
     assert diff.json()["items"][0]["trend"] == "improved"
+
+def test_diff_cross_side_is_unknown(db, org_id):
+    """高→低跨越参考区间两侧（如血糖 7.3 掉到 3.0）不能简单判「改善」。"""
+    customer = _customer(db, org_id, "跨侧客户")
+    _revision(db, org_id, customer, dt.date(2026, 6, 1), [
+        {"metric_code": "fbg", "value_num": 7.3, "ref_low": 3.9, "ref_high": 6.1, "judgment": "high"},
+    ])
+    _revision(db, org_id, customer, dt.date(2026, 9, 1), [
+        {"metric_code": "fbg", "value_num": 3.0, "ref_low": 3.9, "ref_high": 6.1, "judgment": "low"},
+    ])
+
+    diff = review_service.review_diff(db, customer.id, org_id=org_id)
+    item = diff["items"][0]
+    assert item["trend"] == "unknown"
+    assert "方向不明确" in item["reason"]
+
+
+def test_diff_unit_mismatch_is_unknown_without_delta(db, org_id):
+    """同一指标单位变了（mg/dL vs umol/L）时，delta/趋势都不能硬算。"""
+    customer = _customer(db, org_id, "单位客户")
+    _revision(db, org_id, customer, dt.date(2026, 6, 1), [
+        {"metric_code": "ua", "value_num": 7.0, "unit": "mg/dL", "ref_low": 3.5, "ref_high": 7.2},
+    ])
+    _revision(db, org_id, customer, dt.date(2026, 9, 1), [
+        {"metric_code": "ua", "value_num": 420.0, "unit": "umol/L", "ref_low": 125.0, "ref_high": 350.0},
+    ])
+
+    diff = review_service.review_diff(db, customer.id, org_id=org_id)
+    item = diff["items"][0]
+    assert item["trend"] == "unknown"
+    assert item["delta"] is None
+    assert "单位不一致" in item["reason"]
+
+
+def test_two_uploads_same_person_merge_to_one_customer(db, org_id):
+    """同一客户上传两次体检：抽到同名后应合并到同一个客户，否则复评永远没有两次修订。"""
+    import sys
+
+    from app.modules.intake import service as intake
+    from test_intake import REPORT_TEXT, _render_pdf
+
+    def variant(marker: str) -> bytes:
+        return _render_pdf(REPORT_TEXT.replace("SYN-EXAM-20260901-001", marker))
+
+    first, _job1, _created1 = intake.create_report(
+        db, org_id=org_id, customer_id=None, filename="merge-1.pdf",
+        data=variant("SYN-EXAM-20260901-111"), report_date=None,
+    )
+    second, _job2, _created2 = intake.create_report(
+        db, org_id=org_id, customer_id=None, filename="merge-2.pdf",
+        data=variant("SYN-EXAM-20260901-222"), report_date=None,
+    )
+    db.commit()
+
+    assert first.customer_id == second.customer_id, "同名客户应合并为同一 customer"
+    from sqlalchemy import func as sa_func
+
+    from app.models.domain import Customer
+
+    count = db.scalar(
+        select(sa_func.count()).select_from(Customer).where(
+            Customer.org_id == org_id, Customer.name == "林知远"
+        )
+    )
+    assert count == 1

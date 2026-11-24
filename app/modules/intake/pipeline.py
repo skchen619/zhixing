@@ -342,14 +342,45 @@ def _next_rev_no(db: Session, report: ExamReport) -> int:
 
 
 def _sync_customer_from_draft(db: Session, report: ExamReport, draft) -> None:
-    """自动创建的占位客户才用抽取结果回填；人工指定/已确认的客户信息绝不被 AI 覆盖。"""
+    """自动创建的占位客户才用抽取结果回填；人工指定/已确认的客户信息绝不被 AI 覆盖。
+
+    同名合并：每次上传都会先建一个占位客户（报告要 NOT NULL 外键），抽取出姓名后
+    如果本机构已有同名的「自动客户」，把这份报告改挂到老客户上并删掉多余占位客户。
+    没有这一步，同一客户多次体检会散成多个客户，复评（同一客户两次生效修订）永远没有数据。
+    """
     customer = db.get(Customer, report.customer_id)
     if customer is None or customer.note != AUTO_CUSTOMER_NOTE:
         if report.report_date is None and draft.basic.report_date is not None:
             report.report_date = draft.basic.report_date
         return
-    if draft.basic.name:
-        customer.name = draft.basic.name
+
+    name = (draft.basic.name or "").strip()
+    if name:
+        existing = db.scalars(
+            select(Customer)
+            .where(
+                Customer.org_id == customer.org_id,
+                Customer.note == AUTO_CUSTOMER_NOTE,
+                Customer.name == name,
+                Customer.id != customer.id,
+            )
+            .order_by(Customer.created_at.asc())
+        ).all()
+        target = existing[0] if existing else None
+        if target is not None:
+            report.customer_id = target.id
+            # 只有当前占位客户确实没有别的报告时才删，避免误删客户档案
+            other_reports = db.scalar(
+                select(func.count()).select_from(ExamReport).where(
+                    ExamReport.customer_id == customer.id, ExamReport.id != report.id
+                )
+            )
+            if not other_reports:
+                db.delete(customer)
+            customer = target
+
+    if name and name != customer.name:
+        customer.name = name
     if draft.basic.gender != "unknown":
         customer.gender = draft.basic.gender
     if draft.basic.birth_date is not None:

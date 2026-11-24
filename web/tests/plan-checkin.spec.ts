@@ -23,8 +23,9 @@ vi.mock('@/api/endpoints', () => ({
 }))
 
 import PlanDetailPage from '@/pages/PlanDetailPage.vue'
+import { todayIso } from '@/utils/format'
 
-const TODAY = new Date().toISOString().slice(0, 10)
+const TODAY = todayIso()
 
 function planFixture(overrides: Record<string, unknown> = {}) {
   return {

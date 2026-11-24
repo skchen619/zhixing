@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { planApi } from '@/api/endpoints'
 import type { CheckinsResponse, PlanDetail } from '@/api/types'
-import { claimStatusText, formatDate, planStatusText } from '@/utils/format'
+import { claimStatusText, formatDate, planStatusText, todayIso } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,7 +26,7 @@ const checkinError = ref('')
 const checkinBusy = ref(false)
 const checkinDialog = ref<{ taskId: string; status: 'done' | 'skipped'; title: string } | null>(null)
 const checkinNote = ref('')
-const today = new Date().toISOString().slice(0, 10)
+const today = ref(todayIso())
 
 const doneByTask = computed<Record<string, { done: number; skipped: number }>>(() => {
   const result: Record<string, { done: number; skipped: number }> = {}
@@ -51,6 +51,7 @@ async function loadCheckins() {
 }
 
 function openCheckin(taskId: string, status: 'done' | 'skipped', title: string) {
+  today.value = todayIso()  // 跨午夜打开弹窗时不能还用昨天的日期
   checkinDialog.value = { taskId, status, title }
   checkinNote.value = ''
   checkinError.value = ''
@@ -61,7 +62,7 @@ async function confirmCheckin() {
   checkinBusy.value = true
   try {
     await planApi.upsertCheckin(planId, checkinDialog.value.taskId, {
-      checkin_date: today,
+      checkin_date: today.value,
       status: checkinDialog.value.status,
       note: checkinNote.value.trim() || null,
     })

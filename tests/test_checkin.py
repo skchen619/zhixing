@@ -162,3 +162,45 @@ def test_checkin_api_upsert(client, db, org_id):
     body = response.json()
     assert body["status"] == "done"
     assert body["task_id"] == tasks[0].id
+
+def test_checkin_same_day_many_tasks_counts_one_day(db, org_id):
+    """同一天把 28 个任务都点完，完成率仍然只有 1/28（按日期算，不按打卡行数）。"""
+    from test_plan import _make_revision
+
+    revision, report = _make_revision(db, org_id)
+    plan = Plan(org_id=org_id, customer_id=report.customer_id, revision_id=revision.id,
+                status=PLAN_APPROVED, summary="同日多任务")
+    db.add(plan)
+    db.flush()
+    tasks = []
+    for index in range(28):
+        task = PlanTask(plan_id=plan.id, week_no=index // 7 + 1, day_no=index % 7 + 1,
+                        domain="diet", title=f"任务{index}", status="pending")
+        db.add(task)
+        tasks.append(task)
+    db.commit()
+
+    day = TODAY - dt.timedelta(days=1)
+    for task in tasks:
+        checkin_service.upsert_checkin(
+            db, plan.id, task.id, org_id=org_id, actor_id="usr_t",
+            checkin_date=day, status="done",
+        )
+    db.commit()
+
+    summary = checkin_service.get_checkins(db, plan.id, org_id=org_id)["summary"]
+    assert summary["done_days"] == 1
+    assert summary["completion_rate"] == pytest.approx(1 / 28)
+def test_checkin_rejects_too_old_date(db, org_id):
+    """打卡日期不能早于计划开始日期（防止随意补历史日期刷口径）。"""
+    plan, tasks = _plan_with_tasks(db, org_id)
+    plan.start_date = TODAY - dt.timedelta(days=10)
+    db.commit()
+
+    with pytest.raises(AppError) as excinfo:
+        checkin_service.upsert_checkin(
+            db, plan.id, tasks[0].id, org_id=org_id, actor_id="usr_t",
+            checkin_date=TODAY - dt.timedelta(days=30), status="done",
+        )
+    assert excinfo.value.code == "VALIDATION_FAILED"
+    assert excinfo.value.status_code == 422

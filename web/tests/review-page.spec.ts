@@ -64,7 +64,7 @@ describe('复评页', () => {
     expect(text).toContain('7.3')
     expect(text).toContain('6.1')
     expect(text).toContain('-1.2')
-    expect(text).toContain('改善')
+    expect(text).toContain('偏高 → 正常')  // 判定列用中文，不直接暴露 high/normal\n    expect(text).toContain('改善')
     expect(text).toContain('恶化')
     expect(text).toContain('2026-06-01')
     expect(text).toContain('2026-09-01')

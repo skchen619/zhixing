@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { planApi, reviewApi } from '@/api/endpoints'
 import type { ReviewDiff, ReviewDiffItem, ReviewTrendKind } from '@/api/types'
-import { formatDate } from '@/utils/format'
+import { formatDate, JUDGMENT_TEXT } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,6 +14,18 @@ const diff = ref<ReviewDiff | null>(null)
 const loading = ref(false)
 const error = ref('')
 const generating = ref(false)
+const generateError = ref('')
+
+function judgmentText(value: string | null | undefined): string {
+  if (!value) return '—'
+  return JUDGMENT_TEXT[value] ?? value
+}
+
+function deltaClass(item: ReviewDiffItem): string {
+  if (item.trend === 'improved') return 'delta-down'
+  if (item.trend === 'worsened') return 'delta-up'
+  return 'muted'
+}
 
 const TREND_TEXT: Record<ReviewTrendKind, string> = {
   improved: '改善',
@@ -63,12 +75,13 @@ async function generatePlan() {
   const latest = diff.value?.latest
   if (!latest) return
   generating.value = true
-  error.value = ''
+  generateError.value = ''
   try {
     const plan = await planApi.generate(latest.revision_id)
     await router.push(`/plans/${plan.id}`)
   } catch (exc) {
-    error.value = exc instanceof Error ? exc.message : String(exc)
+    // 生成失败只提示，不能把整页复评数据替换成「加载失败」
+    generateError.value = exc instanceof Error ? exc.message : String(exc)
   } finally {
     generating.value = false
   }
@@ -108,6 +121,7 @@ async function generatePlan() {
               · 规则 {{ diff.rule === 'distance_to_ref_range' ? '到参考区间距离' : diff.rule }}
             </span>
           </div>
+          <div v-if="generateError" class="alert danger">{{ generateError }}</div>
           <div class="gate-actions">
             <button class="btn primary" :disabled="generating" @click="generatePlan">
               {{ generating ? '生成中…' : '用最新报告生成新方案' }}
@@ -138,11 +152,11 @@ async function generatePlan() {
               </td>
               <td>{{ fmt(item.before) }}</td>
               <td class="strong">{{ fmt(item.after) }}</td>
-              <td :class="item.delta != null ? (item.delta < 0 ? 'delta-down' : item.delta > 0 ? 'delta-up' : 'muted') : 'muted'">
+              <td :class="deltaClass(item)">
                 {{ item.delta != null ? (item.delta > 0 ? `+${fmt(item.delta)}` : fmt(item.delta)) : '—' }}
               </td>
               <td class="muted small">
-                {{ item.before_judgment ?? '—' }} → {{ item.after_judgment ?? '—' }}
+                {{ judgmentText(item.before_judgment) }} → {{ judgmentText(item.after_judgment) }}
               </td>
               <td>
                 <span class="tag" :class="trendClass(item)">

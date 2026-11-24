@@ -51,6 +51,17 @@ def _effective_revisions(db: Session, customer: Customer) -> list[tuple[ExamRevi
     return [(revision, report) for revision, report in rows]
 
 
+def _side(value: float | None, ref_low: float | None, ref_high: float | None) -> str:
+    """数值在参考区间的哪一侧：low / high / normal / unknown。"""
+    if value is None or ref_low is None or ref_high is None:
+        return "unknown"
+    if value < ref_low:
+        return "low"
+    if value > ref_high:
+        return "high"
+    return "normal"
+
+
 def _distance_to_range(value: float | None, ref_low: float | None, ref_high: float | None) -> float | None:
     """数值到参考区间的距离：区间内 0，区间外为超出量；参考区间不全时返回 None。"""
     if value is None or ref_low is None or ref_high is None:
@@ -149,22 +160,36 @@ def review_diff(db: Session, customer_id: str, *, org_id: str) -> dict[str, Any]
             trend = TREND_MISSING
             reason = "上次有、本次缺失的指标"
         else:
-            distance_before = _distance_to_range(before_value, old_metric.ref_low, old_metric.ref_high)
-            distance_after = _distance_to_range(after_value, new_metric.ref_low, new_metric.ref_high)
-            if distance_before is None or distance_after is None:
+            units = {unit for unit in (old_metric.unit, new_metric.unit) if unit}
+            if len(units) > 1:
                 trend = TREND_UNKNOWN
-                reason = "缺少参考区间，无法判断方向"
+                reason = "单位不一致，无法直接比较"
+                delta = None  # 单位不可比时连差值都不该给，避免误导
             else:
-                moved = round(distance_after - distance_before, 9)
-                if moved < -1e-9:
-                    trend = TREND_IMPROVED
-                    reason = "离参考区间更近"
-                elif moved > 1e-9:
-                    trend = TREND_WORSENED
-                    reason = "离参考区间更远"
+                distance_before = _distance_to_range(before_value, old_metric.ref_low, old_metric.ref_high)
+                distance_after = _distance_to_range(after_value, new_metric.ref_low, new_metric.ref_high)
+                if distance_before is None or distance_after is None:
+                    trend = TREND_UNKNOWN
+                    reason = "缺少参考区间，无法判断方向"
+                elif _side(before_value, old_metric.ref_low, old_metric.ref_high) == "low" and \
+                        _side(after_value, new_metric.ref_low, new_metric.ref_high) == "high":
+                    trend = TREND_UNKNOWN
+                    reason = "从偏低跨到偏高，方向不明确"
+                elif _side(before_value, old_metric.ref_low, old_metric.ref_high) == "high" and \
+                        _side(after_value, new_metric.ref_low, new_metric.ref_high) == "low":
+                    trend = TREND_UNKNOWN
+                    reason = "从偏高跨到偏低，方向不明确"
                 else:
-                    trend = TREND_FLAT
-                    reason = "与参考区间距离不变"
+                    moved = round(distance_after - distance_before, 9)
+                    if moved < -1e-9:
+                        trend = TREND_IMPROVED
+                        reason = "离参考区间更近"
+                    elif moved > 1e-9:
+                        trend = TREND_WORSENED
+                        reason = "离参考区间更远"
+                    else:
+                        trend = TREND_FLAT
+                        reason = "与参考区间距离不变"
 
         items.append({
             "metric_code": code,
