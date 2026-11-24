@@ -84,8 +84,8 @@ python scripts/eval_citation.py --dataset data/eval/base --limit 5  # 端到端�
 python scripts/eval_external.py  # 外部版式巡检（默认跑课程包 15 份别的报告，验证不是只认自家格式）
 python scripts/cost_report.py    # 成本/延迟报表（按任务类型聚合 ai_trace）
 python scripts/smoke_e2e.py      # 一条命令跑通「上传→门禁→检索→方案→签发→评测」
-pytest -q                        # 后端测试（177 个，离线可跑）
-cd web && npm test               # 前端测试（78 个，vitest）
+pytest -q                        # 后端测试（223 个，离线可跑）
+cd web && npm test               # 前端测试（96 个，vitest）
 ```
 
 ## 实测基线（`LLM_PROVIDER=qwen`，qwen-plus + text-embedding-v3，20 条评测用例）
@@ -157,7 +157,7 @@ npm run dev
 ```
 app/
   core/        配置 / 数据库 / 统一错误码 / job-stage 骨架 / 存储 / 审计 / 模型埋点
-  models/      21 张表（机构、客户、报告与修订、指标值、指南与分片、方案与 claim、job、trace、评测）
+  models/      22 张表（机构、客户、报告与修订、指标值、指南与分片、方案与 claim、job、trace、评测）
   llm/         模型抽象：fake（离线确定性）/ qwen（百炼 OpenAI 兼容协议）
   api/         依赖（演示身份）与路由汇总
   web/         服务端渲染页面：views.py（6 个页面）+ ui.py（状态标签与过滤器）
@@ -170,7 +170,7 @@ templates/     Jinja2 模板（base + 6 个页面）
 static/       样式与原生 JS（app.css 一套变量主题 + 5 个页面脚本）
 alembic/       迁移脚本
 scripts/       引导、造数据、跑评测、预检、成本报表
-tests/         pytest（177 个，全部离线可跑）
+tests/         pytest（223 个，全部离线可跑）
 docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUCT_MAP.md（功能图）/ HANDOVER.md（交接摘要）
 ```
 
@@ -202,6 +202,7 @@ docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUC
 | GET | `/api/v1/plans/{id}` | 方案详情：claims 引用状态 + 28 天任务 |
 | POST | `/api/v1/plans/{id}/approve` · `/reject` | 门禁4：签发冻结 / 退回 |
 | POST | `/api/v1/eval/runs` | 触发一次离线评测 |
+| GET | `/api/v1/me` | 当前身份与岗位（演示身份，前端按钮显隐的依据） |
 | GET | `/api/v1/eval/runs` · `/api/v1/eval/runs/{id}/report` | 历史 run / 指标明细 |
 
 ## 与设计文档的对应
@@ -216,7 +217,8 @@ docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUC
 
 ## 已知限制（写进 README 比藏起来更能加分）
 
-- 登录是**演示身份**（`.env` 里的账号 + `X-User-Email` 头），真实 SSO/OAuth 与角色权限矩阵未接（前端也没有登录页）；
+- 登录仍是**演示身份**（`.env` 里的账号 + `X-User-Email` 头）：已接机构内角色矩阵（咨询师/审核/管理员）与 org 隔离，
+  但**没有真实 SSO/OAuth，头可伪造**——权限矩阵只防「合法身份做错事」，不是抗攻击边界；生产前必须换 SSO；
 - 前端是服务端渲染 + 原生 JS（零构建），列表没有分页/搜索框，只做了 6 个核心页面；换 Vue 时只替换 `templates/` 与 `static/`；
 - 向量检索在 SQLite 下是 Python 余弦（够评测用），PostgreSQL + pgvector 的 HNSW 索引在迁移里已建，但需要真 PG 才生效；
 - 抽取支持「行式排版」「竖排表格」「扫描件 OCR」三类版式（外部 15 份实测 **15/15** 可自动解析：13 份文本 + 2 份扫描件）；
@@ -227,7 +229,7 @@ docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUC
 
 ## P1 路线
 
-打卡与复评对比 → MinIO 存储后端 → Celery 异步化 → 多供应商降级 → 指标趋势与质量看板 → 权限与审计页。
+打卡与复评对比 → MinIO 存储后端 → **多租户权限矩阵（已完成）** → Celery 异步化 → 多供应商降级 → 指标趋势与质量看板 → 权限与审计页。
 
 
 
@@ -268,3 +270,28 @@ python scripts/migrate_storage_to_s3.py --apply --verify
 - 两种后端 key 规则一致（`{prefix}/{sha[:2]}/{sha}{ext}`），迁移是 1:1 上传；迁移脚本会自动建桶（私有，不设公开策略）；\n- `S3_ENDPOINT_URL` 必填：漏配会直接报错而不是静默回落 AWS；确实要连 AWS 默认端点需 `S3_ALLOW_AWS_DEFAULT=true`；
 - 桶必须**私有**：业务不生成预签名 URL，原件仍走 `GET /reports/{id}/original`（org 校验 + 审计）；
 - `downgrade` 不影响对象存储；切回 `local` 时旧本地文件仍在（迁移脚本不删本地）。
+
+## 多租户与权限矩阵（v0.7）
+
+**岗位**（`app/core/roles.py`）：
+
+| 角色 | 能做什么 |
+| --- | --- |
+| 咨询师 `consultant` | 上传/重解析、三门禁、生成方案、打卡；查看全部业务数据 |
+| 审核 `reviewer` | 只读查看报告/原件/方案/指南/复评/打卡；**签发/退回**（门禁 4） |
+| 管理员 `admin` | 全部业务操作 + 指南导入 + 评测；小机构可代班 |
+
+- 服务端强制：写接口用 `require_role(...)`，角色不足返回 `403 PERMISSION_DENIED`；前端只做显隐，不是权限边界。
+- 机构隔离：所有按 id 取对象的 service（报告/方案/指南/客户）都要求 `org_id`，跨机构与不存在统一 `404 NOT_FOUND`；
+  平台公共指南（`org_id` 为空）对所有机构只读。
+- `GET /api/v1/me` 返回 `{email, name, role, role_label, org_id, org_name}`，SPA 顶栏据此显示岗位并提供**演示身份切换**
+  （`manager@example.com` / `consultant@example.com` / `reviewer@example.com`，与后端 `DEMO_ROLE_USERS` 同步）。
+- 额外 seed 一个第二机构 `demo-b` + `tenantb-admin@example.com`（管理员），现场可用 `X-User-Email` 演示「跨机构 id 一律 404」；
+  SPA 切换器仍只列 demo 机构三角色。
+- `is_active=false` 的账号调用任意接口（含旧版 `/legacy/*` 页面）返回 403；未知邮箱 404。
+- 指南唯一约束是 `(org_id, title, version)`（`0004_guideline_org_unique`）：两个机构可各自导入同名同版本指南，不会互相复用/串写分片。
+- PDF.js 原件请求带 `X-User-Email`（`httpHeaders`），审计 actor 与跨机构校验都按当前演示身份。
+- 迁移：`0003_user_roles` 把历史 `health_manager` 迁为 `consultant`（downgrade 有损，回滚优先恢复备份）；
+  `0004_guideline_org_unique` 调整指南唯一约束（有跨机构同名数据时降级会显式拒绝）。
+  公共指南（`org_id=NULL`）唯一性由应用查询保证（DB 唯一约束对 NULL 不生效）。
+- 遗留：`X-User-Email` 可伪造（H5），真实 SSO/OAuth 仍是 P1；评测数据是全局的，所以评测入口只给管理员。

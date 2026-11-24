@@ -1,8 +1,8 @@
 # 待办总览（TODO / 交接清单）
 
-> 更新：2026-11-24 收尾。当前基线 `c8f21a4`，tag **`v0.6.0-storage`**，测试 **pytest 177 / vitest 79 / build 通过**。
+> 更新：2026-11-24 收尾。当前基线 `96257dc`，tag **`v0.6.0-storage`**（权限矩阵完成后计划 `v0.7.0-rbac`），测试 **pytest 223 / vitest 96 / build 通过**。
 > 各阶段细节见 `docs/HANDOVER.md` 与 `.devflow/reviews/`。
-> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6)
+> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6) → multi-tenant-rbac(V0.7)
 
 ## 0. 已收尾：minio-storage（v0.6.0-storage）
 
@@ -16,7 +16,8 @@
 ## 1. P1 产品能力（按价值排序）
 
 - [ ] **Celery 异步任务**：解析/OCR/向量化从 `TASK_MODE=inline` 改队列（`app/core/jobs.py` 已是 stage 框架，接 celery 主要改投递与 worker）
-- [ ] **多租户权限矩阵**：角色（咨询师/审核/管理员）+ **存量接口按 id 取对象补 org 过滤**（安全报告 H4/A1；这是当前最大安全债）
+- [x] **多租户权限矩阵**（v0.7）：角色（咨询师/审核/管理员）+ **存量接口按 id 取对象补 org 过滤**（安全报告 H4/A1；已修）；
+  详见 README「多租户与权限矩阵」、HANDOVER 第十二节；遗留：`X-User-Email` 可伪造（SSO 仍 P1）
 - [ ] **原件水印**：PDF 预览/导出叠加「机构+操作人+时间」（安全报告 H3 预留了钩子位）
 - [ ] **接口限流**：原件、打卡、复评（防审计刷写/枚举）
 - [ ] **复评读取审计**：`review.view` 事件（安全报告 H1）
@@ -63,10 +64,10 @@
 ## 6. 新会话启动指引
 
 1. 先读：`docs/TODO.md`（本文件）→ `.devflow/state.json` → `docs/HANDOVER.md`
-2. 当前基线：`git log -1`（应为 `c8f21a4` 或其后），tag 最新 `v0.6.0-storage`
+2. 当前基线：`git log -1`（应为 `96257dc` 或其后），tag 最新 `v0.6.0-storage`（v0.7 完成后补 tag）
 3. 验证环境：
    - `python`：`C:\Users\86159\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`
    - `PYTHONPATH`：`C:\Users\86159\Documents\deepseek-harness\default-workspace\.pylibs`
    - 前端：`cd web && npm test && npm run build`（Node/npm 已装在 D 盘；无 pnpm）
-4. 建议第一步：直接开下一批 P1（多租户权限矩阵 或 Celery），或先做真实 MinIO 冒烟
+4. 建议第一步：Celery 异步化，或先做真实 MinIO 冒烟（需要装 boto3 + 起 MinIO）
 5. 不要并行做两件跨模块的事；新 feature 按 `/dev` 走 PRD → 计划确认 → TDD → review → security → tag

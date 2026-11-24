@@ -1,6 +1,6 @@
 # 交接摘要（HANDOVER）
 
-> 一页纸版本：给未来的自己 / 面试官 / 接手的人。当前交付点见 `git tag`（最新 `v0.3.0-web`；上一版 `v0.2.0-ocr`）。
+> 一页纸版本：给未来的自己 / 面试官 / 接手的人。当前交付点见 `git tag`（最新 `v0.6.0-storage`；权限矩阵完成后计划 `v0.7.0-rbac`）。
 > 更细的文档：`README.md`（能力与用法）、`docs/CONTRACTS.md`（模块契约）、
 > `docs/EVAL.md`（指标口径与天花板）、`docs/PRODUCT_MAP.md`（能力地图）。
 
@@ -9,7 +9,7 @@
 **知衡 · 检后健康干预平台**：体检报告（含扫描件）→ 指标结构化 → 四道人工门禁 → 可溯源干预方案 + 28 天计划。
 核心约束：**AI 只出底稿，人点确认才生效；每条建议必须能指回指南条款，没有依据就拒答。**
 
-- 后端 177 个 pytest + 前端 79 个 vitest 全绿（离线可跑，SQLite + fake 模型）
+- 后端 223 个 pytest + 前端 96 个 vitest 全绿（离线可跑，SQLite + fake 模型）
 - 前端已迁移到 Vue 3 SPA（`web/`）；旧 Jinja2 页面保留在 `/legacy/*` 作回滚兜底
 - 构建校验：compileall 0 错、全包导入、alembic 迁移 22 表与 ORM 一一对应
 - 真实模型实测（qwen-plus + text-embedding-v3 + qwen-vl-ocr）：外部 15 份真实版式报告 **15/15** 可解析（含 2 份扫描件）
@@ -55,7 +55,7 @@ uvicorn app.main:app --reload --port 8000
 
 ## 六、必须知道的遗留项
 
-1. **按 id 取报告/方案/指南没有 org 过滤**——单机构下不可利用，**接多租户之前必须修**；
+1. **演示身份 `X-User-Email` 可伪造**——角色矩阵已接，但只保证「合法身份不越权」，不抗伪造；真实 SSO/OAuth 仍是 P1（原「按 id 取对象无 org 过滤」已在 v0.7 修掉）；
 2. rawtext 里是明文 PII，没有保留期/加密策略；
 3. OCR 文本进 extractor prompt 的间接提示词注入面（现有 quote 校验 + 人工门禁限制危害）；
 4. `pyproject.toml` 有 `[tool.ruff]` 配置但 dev 依赖里没有 ruff（工具链缺口）；
@@ -63,7 +63,7 @@ uvicorn app.main:app --reload --port 8000
 
 ## 七、P1（按优先级）
 
-打卡/复评闭环 → MinIO 存储 → Celery 异步化 → 多租户与权限矩阵 → CI 回归门禁。
+打卡/复评闭环 → MinIO 存储 → 多租户与权限矩阵（已完成） → Celery 异步化 → SSO/OAuth → CI 回归门禁。
 
 ## 八、前端（Vue 3 SPA）速查
 
@@ -124,3 +124,27 @@ npm run dev            # 开发：5173，/api 代理到 8000
 - 安全：私有桶、服务端读取、不生成预签名 URL；`S3_*` 只从环境读取，不进日志；
 - 回滚：切回 `STORAGE_PROVIDER=local` 即可（迁移期间本地文件保留）；
 - 注意：RawText JSON 含 OCR 文本（PII），桶必须私有；后续可加 SSE/生命周期。
+
+## 十二、多租户与权限矩阵（v0.7）
+
+- 角色：`consultant`（咨询师）/ `reviewer`（审核）/ `admin`（管理员），定义在 `app/core/roles.py`；
+  - 咨询师：上传/重解析、三门禁、生成方案、打卡；
+  - 审核：只读 + 签发/退回（门禁 4）；
+  - 管理员：全部 + 指南导入 + 评测。
+- 服务端强制：写接口 `require_role(...)` → `403 PERMISSION_DENIED`；前端 `web/src/utils/permissions.ts` 只做显隐。
+- 机构隔离：`get_report_detail / confirm_basic / review_metrics / confirm_effective / open_original / reparse_report /
+  get_plan / approve_plan / reject_plan / get_guideline_detail` 全部要求 `org_id`；跨机构与不存在统一 404；
+  公共指南（`org_id IS NULL`）可读不可写；旧版 `/legacy/*` 页面也按演示机构过滤。
+- `GET /api/v1/me`：`{email, name, role, role_label, org_id, org_name}`；SPA 顶栏显示岗位 + 演示身份切换
+  （`manager@example.com` / `consultant@example.com` / `reviewer@example.com`，与后端 `DEMO_ROLE_USERS` 必须同步）。
+- 第二机构 `demo-b` + `tenantb-admin@example.com` 也由 bootstrap seed，用于现场演示跨机构 404；SPA 切换器仍只列 demo 三角色。
+- `is_active=false` → 403（含旧版 `/legacy/*` 页面；旧版 `_demo_user` 也校验）；未知邮箱 → 404。
+- 指南唯一约束改为 `(org_id, title, version)`（`0004_guideline_org_unique`），两家机构可导入同名同版指南；
+  幂等 job key 也带 org（`guideline:{org}:{title}:{version}`）。
+- PDF.js 原件请求带 `X-User-Email`，审计 actor 与跨机构校验按当前身份。
+- 迁移：`0003_user_roles`（`health_manager` → `consultant`，downgrade 有损）、`0004_guideline_org_unique`；
+  SQLite `create_all` 路径由 `bootstrap.normalize_legacy_roles()` 兜底旧角色。
+- `0004` 降级遇到「跨机构同名同版本指南」会**显式拒绝**（不静默删数据），回滚优先恢复备份；
+  公共指南（`org_id=NULL`）的唯一性由 `ingest_guideline` 的应用查询保证，DB 唯一约束对 NULL 不生效。
+- 已知遗留：`X-User-Email` 可伪造（H5，SSO 是 P1）；评测是全局数据，所以只给管理员；
+  平台公共指南仍只能由 seed/脚本维护（接口不允许写公共指南）。

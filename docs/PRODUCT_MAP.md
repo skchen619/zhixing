@@ -13,8 +13,8 @@
 | 知识库与检索（5 块） | 条款级切分、text-embedding-v3 向量、BM25+向量 RRF、启发式重排、检索调试台、指南版本幂等入库、服务端引用校验、回答准入双闸门 | pgvector 真库/HNSW 只在迁移里备好，未实跑 |
 | 干预方案与计划（5 块） | 按生效修订生成、结构化 claims、强制引用、无依据拒答、28 天任务、门禁 4 签发冻结/退回 | 打卡、随访、复评、长效记忆版本 |
 | 评测与可观测（5 块） | 合成评测集（7 类难例）、四层指标、端到端引用率、外部版式巡检、成本延迟报表、ai_trace、审计日志 | 消融实验落成表、CI 回归门禁 |
-| 管理后台（Vue 3 SPA，6 页） | 工作台、报告列表/上传、报告核对（三闸门）、检索调试台、方案详情（签发/退回）、指南库；旧 Jinja2 页面在 `/legacy/*` 兜底 | 登录/权限、列表分页与搜索 |
-| 工程与交付 | Alembic 21 表迁移（PG 分支含 HNSW）、SQLite 零依赖、Compose、94 个测试、真模型预检 + OCR 预检（check_ocr.py）、阈值定标 | Celery worker、MinIO 实现、多租户/等保/HIS |
+| 管理后台（Vue 3 SPA，6 页） | 工作台、报告列表/上传、报告核对（三闸门）、检索调试台、方案详情（签发/退回）、指南库；旧 Jinja2 页面在 `/legacy/*` 兜底；**三角色显隐 + 演示身份切换** | 登录（SSO）、列表分页与搜索 |
+| 工程与交付 | Alembic 22 表迁移（PG 分支含 HNSW）、SQLite 零依赖、Compose、223 pytest + 96 vitest、真模型预检 + OCR 预检（check_ocr.py）、阈值定标 | Celery worker、SSO/OAuth、等保/HIS |
 
 ## 二、业务流程图
 
@@ -24,10 +24,10 @@
 
 | 门禁 | 谁点 | 做什么 | 状态变化 |
 | --- | --- | --- | --- |
-| 1 | 健康管理师 | 核对姓名/性别/生日/体检日 | `draft → confirmed` |
-| 2 | 健康管理师 | 24 项指标逐项采纳/纠偏（乐观锁） | 指标 `pending → adopted/corrected` |
-| 3 | 健康管理师 | 确认生效，切 `effective_revision_id`、冻结快照 | `confirmed → effective`，旧版 `superseded` |
-| 4 | 健康管理师 | 方案签发（冻结 `snapshot_json`）/ 退回 | `draft → approved / superseded` |
+| 1 | 咨询师 | 核对姓名/性别/生日/体检日 | `draft → confirmed` |
+| 2 | 咨询师 | 24 项指标逐项采纳/纠偏（乐观锁） | 指标 `pending → adopted/corrected` |
+| 3 | 咨询师 | 确认生效，切 `effective_revision_id`、冻结快照 | `confirmed → effective`，旧版 `superseded` |
+| 4 | 审核 | 方案签发（冻结 `snapshot_json`）/ 退回 | `draft → approved / superseded` |
 
 ## 三、引用校验链路（产品的核心差异化）
 
@@ -79,7 +79,7 @@
 | --- | --- | --- |
 | 扫描件页数上限 | 超过 20 页拒绝自动 OCR，提示拆分 | 大文件成本/延迟线性增长；需要时改 `OCR_MAX_PAGES` |
 | 检索指标是同源上限 | Recall@5 = 1.0 是「同源语料内」 | 真实跨文档会掉；外部版式 15/15（含 2 份扫描件 OCR）才是鲁棒性证据 |
-| 登录是演示身份 | `X-User-Email` 头 + 演示账号 | 无角色矩阵；接 SSO/OAuth 是 P1 |
+| 登录是演示身份 | `X-User-Email` 头 + 演示账号；三角色矩阵与 org 隔离已接 | 头可伪造；接 SSO/OAuth 是 P1 |
 | 异步只有开关 | `TASK_MODE=celery` 未实现 worker | 目前 inline 同步；压测/多实例前要补 |
 | 向量库未实跑 | SQLite 下 Python 余弦 | 迁移里有 vector + HNSW，需要真 PG 才生效 |
-| 无多租户/等保 | 单机构部署 | 医疗合规前置条件，不在骨架期范围 |
+| 多租户基础已具备 | org 隔离 + 三角色；无机构/用户 CRUD 与真实登录 | 等保/HIS 仍需前置合规建设 |
