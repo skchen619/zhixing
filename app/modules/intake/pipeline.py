@@ -356,7 +356,7 @@ def _sync_customer_from_draft(db: Session, report: ExamReport, draft) -> None:
 
     name = (draft.basic.name or "").strip()
     if name:
-        existing = db.scalars(
+        candidates = db.scalars(
             select(Customer)
             .where(
                 Customer.org_id == customer.org_id,
@@ -366,7 +366,14 @@ def _sync_customer_from_draft(db: Session, report: ExamReport, draft) -> None:
             )
             .order_by(Customer.created_at.asc())
         ).all()
-        target = existing[0] if existing else None
+        target = None
+        for candidate in candidates:
+            # 同名不一定同人：出生日期都存在且不同 → 不合并（避免把同名人 A/B 的体检混到一份档案）
+            if (draft.basic.birth_date is not None and candidate.birth_date is not None
+                    and candidate.birth_date != draft.basic.birth_date):
+                continue
+            target = candidate
+            break
         if target is not None:
             report.customer_id = target.id
             # 只有当前占位客户确实没有别的报告时才删，避免误删客户档案

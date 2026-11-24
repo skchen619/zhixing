@@ -231,3 +231,38 @@ def test_two_uploads_same_person_merge_to_one_customer(db, org_id):
         )
     )
     assert count == 1
+
+def test_sync_customer_does_not_merge_homonym_with_different_birth(db, org_id):
+    """同名不同出生日期不能合并（保护同名人 A/B 的档案不被混在一起）。"""
+    from types import SimpleNamespace
+
+    from app.modules.intake.pipeline import _sync_customer_from_draft
+    from app.models.base import utcnow
+    from app.models.domain import Customer
+    from app.models.intake import ExamReport
+
+    existing = Customer(
+        org_id=org_id, name="张伟", gender="male", birth_date=dt.date(1988, 3, 12),
+        source_system="upload", note="auto:from_report",
+    )
+    db.add(existing)
+    placeholder = Customer(
+        org_id=org_id, name="待确认客户-abc123", gender="unknown",
+        source_system="upload", note="auto:from_report",
+    )
+    db.add(placeholder)
+    db.flush()
+    report = ExamReport(
+        org_id=org_id, customer_id=placeholder.id, status="extracted",
+        file_key="reports/homonym.pdf", file_sha256="sha-homonym-1", received_at=utcnow(),
+    )
+    db.add(report)
+    db.commit()
+
+    draft = SimpleNamespace(basic=SimpleNamespace(
+        name="张伟", gender="male", birth_date=dt.date(1990, 1, 1), report_date=None,
+    ))
+    _sync_customer_from_draft(db, report, draft)
+    db.commit()
+
+    assert report.customer_id != existing.id, "出生日期不同不能合并到老客户"
