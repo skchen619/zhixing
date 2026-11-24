@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { identityHeaders } from '@/api/client'
+import { isRateLimitedError } from '@/utils/errors'
 import { clampPage, findQuoteRects } from '@/utils/pdfQuote'
 import type { Rect as PdfRect } from '@/utils/pdfQuote'
 
@@ -170,7 +171,9 @@ async function open() {
     await requestRender(target, quote)
   } catch (exc) {
     if (unmounted) return
-    error.value = exc instanceof Error ? exc.message : String(exc)
+    error.value = isRateLimitedError(exc)
+      ? '请求太频繁，请稍后再试'
+      : exc instanceof Error ? exc.message : String(exc)
   } finally {
     if (!unmounted) loading.value = false
   }

@@ -230,4 +230,15 @@ describe('PdfViewer', () => {
     const retry = wrapper.findAll('button').find((item) => item.text().includes('重试'))
     expect(retry).toBeTruthy()
   })
+
+  it('429 限流显示中文提示并保留重试', async () => {
+    getDocumentMock.mockReturnValueOnce({
+      promise: Promise.reject(new Error('Unexpected server response (429)')),
+    })
+    const wrapper = await mountReady()
+
+    expect(wrapper.text()).toContain('请求太频繁')
+    const retry = wrapper.findAll('button').find((item) => item.text().includes('重试'))
+    expect(retry).toBeTruthy()
+  })
 })
