@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 import logging
+import secrets
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -18,7 +19,7 @@ from app.api.routes import api_router
 from app.core import bootstrap
 from app.core.config import PROJECT_ROOT, settings
 from app.core.db import engine
-from app.core.errors import AppError
+from app.core.errors import AppError, ErrorCode
 from app.core.storage import get_storage
 from app.llm.registry import get_llm
 from app.web.views import STATIC_DIR
@@ -30,7 +31,22 @@ logger = logging.getLogger("zhixing")
 # 前端构建产物（Vue 3 SPA）。不入库；演示/测试前需要 `npm run build`。
 WEB_DIST = PROJECT_ROOT / "web" / "dist"
 # 这些前缀由后端自己处理，SPA 兜底路由不能把它们吞成 index.html
-_RESERVED_PREFIXES = ("api/", "health", "docs", "openapi.json", "legacy", "static", "assets")
+_RESERVED_PREFIXES = ("api/", "health", "docs", "redoc", "openapi.json", "legacy", "static", "assets")
+
+# /health/deps 与 /health/workers 的本机放行名单；testclient/testserver 仅测试客户端用
+_LOCAL_HEALTH_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient", "testserver"}
+
+
+def _health_access_allowed(request: Request) -> bool:
+    """运维面鉴权：配了 token 就必须带；没配 token 只允许本机/测试客户端。"""
+    if settings.health_token:
+        supplied = request.headers.get("X-Health-Token", "")
+        return secrets.compare_digest(
+            supplied.encode("utf-8"), settings.health_token.encode("utf-8")
+        )
+    client = request.client
+    host = client.host if client is not None else ""
+    return host in _LOCAL_HEALTH_HOSTS
 
 
 @asynccontextmanager
@@ -43,6 +59,10 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app() -> FastAPI:
+    docs_enabled = (
+        settings.enable_api_docs
+        and settings.app_env.strip().lower() not in {"prod", "production"}
+    )
     app = FastAPI(
         title="知衡 · 检后健康干预平台",
         description=(
@@ -51,7 +71,11 @@ def create_app() -> FastAPI:
         ),
         version="0.1.0",
         lifespan=lifespan,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
     )
+    logger.info("API docs=%s（app_env=%s）", "on" if docs_enabled else "off", settings.app_env)
     # Host 白名单：没有它，任意恶意网页都能用 DNS rebinding 打到 127.0.0.1 的本地服务，
     # 读报告 PII、触发上传甚至触发付费 OCR 调用。默认只允许本机 + 测试客户端。
     allowed_hosts = [host.strip() for host in settings.trusted_hosts.split(",") if host.strip()]
@@ -91,7 +115,9 @@ def create_app() -> FastAPI:
         return {"service": "zhixing-api", "status": "ok", "env": settings.app_env}
 
     @app.get("/health/deps", tags=["ops"], summary="依赖聚合检查")
-    def health_deps() -> dict:
+    def health_deps(request: Request) -> dict:
+        if not _health_access_allowed(request):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "健康检查需要 X-Health-Token 或本机访问", 403)
         checks: dict[str, str] = {}
         try:
             with engine.connect() as conn:
@@ -113,7 +139,9 @@ def create_app() -> FastAPI:
         return {"status": "ok" if healthy else "degraded", "checks": checks}
 
     @app.get("/health/workers", tags=["ops"], summary="任务执行与模型调用概览")
-    def health_workers() -> dict:
+    def health_workers(request: Request) -> dict:
+        if not _health_access_allowed(request):
+            raise AppError(ErrorCode.PERMISSION_DENIED, "健康检查需要 X-Health-Token 或本机访问", 403)
         from sqlalchemy import func, select
 
         from app.core.db import SessionLocal

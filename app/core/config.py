@@ -4,7 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -80,7 +80,18 @@ class Settings(BaseSettings):
     demo_user_email: str = "manager@example.com"
 
     app_env: str = "dev"
+    enable_api_docs: bool = True
+    # 健康检查运维面令牌：空 = 仅本机/testclient；非空 = 必须带 X-Health-Token，且不进 repr/日志
+    health_token: str = Field(default="", repr=False)
     log_level: str = "INFO"
+
+    @field_validator("health_token")
+    @classmethod
+    def _validate_health_token(cls, value: str) -> str:
+        value = (value or "").strip()
+        if value and len(value) < 16:
+            raise ValueError("HEALTH_TOKEN 至少 16 个字符（留空=仅本机可访问）")
+        return value
 
     @property
     def is_postgres(self) -> bool:

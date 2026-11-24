@@ -23,6 +23,10 @@ os.environ["STORAGE_DIR"] = "./var/test-storage"
 os.environ["STORAGE_PROVIDER"] = "local"
 # 本地 .env 可能为了演示关闭限流；测试必须固定开启，限额由用例 monkeypatch
 os.environ["RATE_LIMIT_ENABLED"] = "true"
+# 本地 .env 可能为演示改 APP_ENV / 开 HEALTH_TOKEN；测试固定 dev + docs 开 + 无 token
+os.environ["APP_ENV"] = "dev"
+os.environ["ENABLE_API_DOCS"] = "true"
+os.environ["HEALTH_TOKEN"] = ""
 
 import pytest  # noqa: E402
 
