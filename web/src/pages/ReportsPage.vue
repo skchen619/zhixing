@@ -82,7 +82,7 @@ async function upload(file: File) {
     }
     // 同一份文件（sha256 相同）重复上传是幂等命中：直接打开旧报告，避免用户以为没传上去
     duplicateHint.value = '该文件已存在（内容完全相同），已为你打开已有报告'
-    await router.push(`/reports/${result.report_id}`)
+    await router.push(`/reports/${result.report_id}?duplicate=1`)
   } catch (exc) {
     uploadError.value = exc instanceof Error ? exc.message : String(exc)
   } finally {

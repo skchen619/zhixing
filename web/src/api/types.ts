@@ -58,6 +58,7 @@ export interface ReportInfo {
   page_count: number | null
   report_date: string | null
   created_at: string | null
+  received_at?: string | null
 }
 
 export interface ReportDetail {

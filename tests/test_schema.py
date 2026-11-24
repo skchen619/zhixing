@@ -130,3 +130,27 @@ def test_initial_migration_upgrade_matches_models_and_rolls_back():
 
     assert sa.inspect(engine).get_table_names() == []
     engine.dispose()
+
+
+def test_ensure_stages_renumbers_when_stage_list_grows(db, org_id):
+    """阶段列表从 3 段演进到 4 段时，旧 job 的阶段 seq 必须重排，不能出现重复 seq。"""
+    from sqlalchemy import select
+
+    from app.core.jobs import ensure_stages, get_or_create_job
+    from app.models.ops import JobStage
+
+    job, _ = get_or_create_job(
+        db, org_id=org_id, kind="report_parse",
+        idempotency_key="test:stage-renumber", related_type="exam_report",
+    )
+    ensure_stages(db, job, ["parse_pdf", "extract", "validate"])
+    db.commit()
+    ensure_stages(db, job, ["parse_pdf", "ocr", "extract", "validate"])
+    db.commit()
+
+    stages = db.scalars(
+        select(JobStage).where(JobStage.job_id == job.id).order_by(JobStage.seq)
+    ).all()
+    seqs = [stage.seq for stage in stages]
+    assert seqs == [0, 1, 2, 3], f"seq 必须唯一且连续，实际 {seqs}"
+    assert [stage.name for stage in stages] == ["parse_pdf", "ocr", "extract", "validate"]

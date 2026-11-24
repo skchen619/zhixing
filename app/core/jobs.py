@@ -62,7 +62,12 @@ def get_or_create_job(
 
 
 def ensure_stages(db: Session, job: Job, names: list[str], checkpoints: dict[str, Any] | None = None) -> list[JobStage]:
-    """按给定顺序创建（或复用）阶段行。已存在但失败的阶段会被重置为 pending 以便重跑。"""
+    """按给定顺序创建（或复用）阶段行。已存在但失败的阶段会被重置为 pending 以便重跑。
+
+    注意：阶段列表会演进（例如新增 ocr 阶段）。旧 job 里已存在阶段保留了当年的 seq，
+    如果把新阶段插在中间而不重排，就会出现 `extract` 和 `ocr` 同为 seq=1 的冲突，
+    `run_stages` 按 seq 排序时执行顺序变成随机——所以每次都对已有行重排 seq。
+    """
     existing = {
         stage.name: stage
         for stage in db.scalars(select(JobStage).where(JobStage.job_id == job.id)).all()
@@ -73,9 +78,11 @@ def ensure_stages(db: Session, job: Job, names: list[str], checkpoints: dict[str
         if stage is None:
             stage = JobStage(job_id=job.id, name=name, seq=seq, status=STAGE_PENDING)
             db.add(stage)
-        elif stage.status == STAGE_FAILED:
-            stage.status = STAGE_PENDING
-            stage.error_code = None
+        else:
+            stage.seq = seq  # 阶段列表可能变过，旧行必须重新编号
+            if stage.status == STAGE_FAILED:
+                stage.status = STAGE_PENDING
+                stage.error_code = None
         if checkpoints and checkpoints.get(name) is not None:
             stage.checkpoint_json = checkpoints[name]
         stages.append(stage)

@@ -25,6 +25,7 @@ from app.models.base import utcnow
 from app.models.domain import Customer
 from app.models.intake import (
     REPORT_EFFECTIVE,
+    REPORT_EXTRACTED,
     REPORT_FAILED,
     REPORT_REVIEWING,
     REPORT_UPLOADED,
@@ -36,7 +37,7 @@ from app.models.intake import (
     ExamRevision,
     MetricValue,
 )
-from app.models.ops import Job, JobStage
+from app.models.ops import STAGE_PENDING, Job, JobStage
 from app.modules.intake import rules
 from app.modules.intake.extractor import load_spec_map
 from app.modules.intake.pipeline import AUTO_CUSTOMER_NOTE, MIN_METRICS, parse_report_job
@@ -562,6 +563,7 @@ def _report_info(report: ExamReport, customer: Customer | None) -> dict[str, Any
         "effective_revision_id": report.effective_revision_id,
         "error_code": report.error_code,
         "received_at": report.received_at,
+        "created_at": report.created_at,
     }
 
 
@@ -791,12 +793,25 @@ def reparse_report(db: Session, report_id: str, *, org_id: str | None = None,
     job = _find_job(db, report)
     if job is None:
         raise AppError(ErrorCode.INVALID_STATE, "该报告没有解析任务，无法重新解析")
-    if report.status != REPORT_FAILED:
-        raise AppError(ErrorCode.INVALID_STATE, f"只有解析失败的报告支持重新解析（当前状态 {report.status}）")
-    if report.error_code not in RETRYABLE_ERROR_CODES:
+    revision = _latest_revision(db, report)
+    if report.status == REPORT_FAILED:
+        if report.error_code not in RETRYABLE_ERROR_CODES:
+            raise AppError(
+                ErrorCode.INVALID_STATE,
+                f"错误码 {report.error_code} 不支持自动重试，请转人工录入或联系管理员",
+            )
+    elif report.status == REPORT_EXTRACTED and revision is not None and revision.status == REV_DRAFT:
+        # 旧规则/旧数据补救：早期版本抽不到竖排基础信息，但报告本身「解析成功」，
+        # 用户重传同一文件只会命中 sha 幂等拿到旧记录。这里允许把 job 阶段重置为 pending 完整重跑。
+        for stage in _stage_list(job):
+            stage.status = STAGE_PENDING
+            stage.checkpoint_json = None
+            stage.error_code = None
+        db.commit()
+    else:
         raise AppError(
             ErrorCode.INVALID_STATE,
-            f"错误码 {report.error_code} 不支持自动重试，请转人工录入或联系管理员",
+            f"只有解析失败、或尚未确认的已抽取报告支持重新解析（当前状态 {report.status}）",
         )
     attempts = max((stage.attempts for stage in _stage_list(job)), default=0)
     if attempts >= 1 + settings.max_reparse_attempts:

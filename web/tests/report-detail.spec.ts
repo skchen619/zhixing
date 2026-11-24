@@ -2,8 +2,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const pushMock = vi.fn()
+const routeMock: { params: Record<string, string>; path: string; query: Record<string, string> } = {
+  params: { id: 'rep_1' },
+  path: '/reports/rep_1',
+  query: {},
+}
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { id: 'rep_1' }, path: '/reports/rep_1' }),
+  useRoute: () => routeMock,
   useRouter: () => ({ push: pushMock }),
 }))
 
@@ -85,6 +90,7 @@ function failedDetail() {
 }
 
 beforeEach(() => {
+  routeMock.query = {}
   pushMock.mockReset()
   getReportMock.mockReset().mockResolvedValue(detail())
   confirmBasicMock.mockReset().mockResolvedValue(detail())
@@ -192,6 +198,23 @@ describe('报告核对页', () => {
 
     expect(reviewMetricsMock).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('不能为空')
+  })
+
+  it('已抽取未确认的旧报告也能「按当前规则重新解析」', async () => {
+    const wrapper = await mountReady()
+    reparseMock.mockResolvedValue({})
+    const button = wrapper.findAll('button').find((item) => item.text().includes('按当前规则重新解析'))
+    expect(button, 'extracted+draft 的报告应提供按当前规则重跑入口').toBeTruthy()
+
+    await button!.trigger('click')
+    await flushPromises()
+    expect(reparseMock).toHaveBeenCalledWith('rep_1')
+  })
+
+  it('重复上传跳转过来时展示「之前已上传过」横幅', async () => {
+    routeMock.query = { duplicate: '1' }
+    const wrapper = await mountReady()
+    expect(wrapper.text()).toContain('此前已上传')
   })
   it('乐观锁冲突（409）提示刷新而不是静默失败', async () => {
     reviewMetricsMock.mockRejectedValue(new ApiError(409, 'INVALID_STATE', '该指标已被他人修改，请刷新'))

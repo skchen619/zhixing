@@ -229,3 +229,37 @@ def test_plans_limit_is_validated(client):
     """SPA 传非法 limit 应该 422，而不是把整库都拉出来。"""
     response = client.get("/api/v1/plans?limit=9999")
     assert response.status_code == 422
+def test_report_detail_includes_created_at(db, org_id):
+    """详情页要能显示「上传于」，所以 detail.report 必须带 created_at（之前只有 received_at，前端显示 —）。"""
+    from app.modules.intake import service as intake
+
+    report, _job, _created = intake.create_report(
+        db, org_id=org_id, customer_id=None, filename="detail-created.pdf",
+        data=_good_pdf(), report_date=None,
+    )
+    db.commit()
+    detail = intake.get_report_detail(db, report.id)
+    assert detail["report"]["created_at"], "报告详情缺少 created_at"
+    assert detail["report"]["received_at"]
+
+
+def test_reparse_extracted_draft_report_reruns_pipeline(db, org_id):
+    """已抽取但还没确认（draft）的旧报告也能「按当前规则重新解析」（旧规则少抽基础信息的补救路径）。"""
+    from app.modules.intake import service as intake
+    from app.models.ops import Job, JobStage
+    from sqlalchemy import select as sa_select
+
+    report, _job, _created = intake.create_report(
+        db, org_id=org_id, customer_id=None, filename="reparse-extracted.pdf",
+        data=_good_pdf(), report_date=None,
+    )
+    db.commit()
+    db.refresh(report)
+    assert report.status == "extracted"
+
+    detail = intake.reparse_report(db, report.id, org_id=org_id)
+    assert len(detail["current_revision"]["metrics"]) >= 5
+    job = db.scalar(sa_select(Job).where(Job.related_id == report.id))
+    extract_stage = db.scalar(sa_select(JobStage).where(
+        JobStage.job_id == job.id, JobStage.name == "extract"))
+    assert extract_stage.attempts >= 2, "重新解析应真正重跑 extract 阶段，而不是跳过 succeeded 阶段"

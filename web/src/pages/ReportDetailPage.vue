@@ -40,6 +40,11 @@ const revision = computed(() => detail.value?.current_revision ?? null)
 const metrics = computed<MetricRow[]>(() => revision.value?.metrics ?? [])
 const job = computed(() => detail.value?.job ?? null)
 const isFailed = computed(() => detail.value?.report.status === 'failed')
+// 已抽取但还没被人工确认（draft）的旧报告：允许按当前规则重跑（旧规则可能少抽基础信息）
+const canReparseDraft = computed(
+  () => detail.value?.report.status === 'extracted' && revision.value?.status === 'draft',
+)
+const duplicateNotice = computed(() => route.query.duplicate === '1')
 const isEffective = computed(
   () => detail.value?.report.status === 'effective' || revision.value?.status === 'effective',
 )
@@ -198,7 +203,7 @@ async function generatePlan() {
           <h1>{{ detail.report.customer_name || '未命名客户' }}</h1>
           <p class="muted">
             报告 <code>{{ detail.report.id }}</code> · {{ formatDate(detail.report.report_date) }} ·
-            {{ detail.report.page_count ?? 0 }} 页 · 上传于 {{ formatDateTime(detail.report.created_at) }}
+            {{ detail.report.page_count ?? 0 }} 页 · 上传于 {{ formatDateTime(detail.report.created_at || detail.report.received_at) }}
           </p>
         </div>
         <div class="page-head-actions">
@@ -237,11 +242,31 @@ async function generatePlan() {
         <div class="small muted">OCR 文字可能错行/误识，核对指标时请以原件为准；每项指标都带原文引文。</div>
       </div>
 
+      <div v-if="duplicateNotice" class="alert info">
+        <strong>这份文件此前已上传过（内容完全相同）</strong>
+        <div class="small">
+          幂等命中后打开的是当时那份报告（旧的解析规则可能少抽基础信息）。
+          若升级过抽取规则，可点「按当前规则重新解析」重跑；在「确认基础信息」之前重跑不会影响已核对内容。
+        </div>
+      </div>
+
       <div v-if="isFailed" class="alert danger">
         <strong>解析失败：{{ detail.report.error_code }}</strong>
         <div class="small">{{ errorHint(detail.report.error_code) }}</div>
         <button class="btn ghost" :disabled="busy === 'reparse'" @click="reparse">
           {{ busy === 'reparse' ? '重新解析中…' : '重新解析' }}
+        </button>
+      </div>
+
+      <div v-else-if="canReparseDraft" class="alert info">
+        <div>
+          <strong>可以用当前解析规则重跑这份报告</strong>
+          <div class="small muted">
+            适用于「旧版本抽取、基础信息没填全」的已抽取草稿；重跑会重新解析 PDF 并生成新的底稿。
+          </div>
+        </div>
+        <button class="btn" :disabled="busy === 'reparse'" @click="reparse">
+          {{ busy === 'reparse' ? '重新解析中…' : '按当前规则重新解析' }}
         </button>
       </div>
 

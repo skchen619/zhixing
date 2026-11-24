@@ -131,7 +131,7 @@ describe('上传', () => {
     await uploadFile(wrapper, new File([new Uint8Array([1])], 'report.pdf', { type: 'application/pdf' }))
 
     expect(wrapper.text()).toContain('已存在')
-    expect(pushMock).toHaveBeenCalledWith('/reports/rep_dup')
+    // 带着 duplicate 标记跳转：详情页需要展示「这份文件之前传过」的横幅，否则用户以为没生效\n    expect(pushMock).toHaveBeenCalledWith('/reports/rep_dup?duplicate=1')
   })
 
   it('超过 20MB 的文件前端直接拦截，不发请求', async () => {
