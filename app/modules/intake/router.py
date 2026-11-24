@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_demo_user
@@ -118,6 +118,25 @@ def list_reports(
 ) -> dict[str, Any]:
     items = service.list_reports(db, org_id=user.org_id, status=status, limit=limit)
     return {"items": items, "total": len(items)}
+
+
+@router.get("/reports/{report_id}/original", summary="查看原件 PDF（inline 预览，写审计；默认不可下载）")
+def get_original(
+    report_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> Response:
+    data, filename = service.open_original(db, report_id, org_id=user.org_id, actor_id=user.id)
+    disposition = "attachment" if settings.allow_original_download else "inline"
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/reports/{report_id}/reparse", summary="重新解析失败报告（受次数上限约束）")

@@ -720,7 +720,37 @@ __all__ = [
     "metrics_summary",
     "list_reports",
     "reparse_report",
+    "open_original",
 ]
+
+# ---------------------------------------------------------------------------
+# 原件只读（核对页左侧 PDF.js 的输入）
+# ---------------------------------------------------------------------------
+def open_original(db: Session, report_id: str, *, org_id: str | None = None,
+                  actor_id: str = "") -> tuple[bytes, str]:
+    """读回原件 PDF：本机构可看，跨机构 404；每次查看写审计（谁在什么时候看了哪份原件）。
+
+    不返回原始文件名（可能含客户姓名），统一用 report_id.pdf，避免文件名泄漏 PII。
+    """
+    report = _get_report(db, report_id)
+    if org_id is not None and report.org_id != org_id:
+        raise AppError(ErrorCode.NOT_FOUND, f"报告不存在: {report_id}", 404)
+    try:
+        data = get_storage().read_bytes(report.file_key)
+    except Exception as exc:  # noqa: BLE001 - 文件缺失/损坏都按 404 处理，不暴露路径
+        raise AppError(ErrorCode.NOT_FOUND, "原件不存在或已丢失，请重新上传", 404) from exc
+    log_audit(
+        db,
+        org_id=report.org_id,
+        actor_id=actor_id,
+        action="intake.view_original",
+        object_type="exam_report",
+        object_id=report.id,
+        after={"bytes": len(data)},
+    )
+    db.commit()
+    return data, f"{report.id}.pdf"
+
 
 # ---------------------------------------------------------------------------
 # SPA 列表 / 重解析（只读聚合 + 失败重试入口）

@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     max_upload_mb: int = 20          # 上传体积上限；超过直接 413
     max_reparse_attempts: int = 2    # 失败报告自动重解析上限（重传同一文件不会无限触发付费 OCR）
     trusted_hosts: str = "127.0.0.1,localhost,testserver"  # Host 白名单，防 DNS rebinding
+    allow_original_download: bool = False  # 原件默认只允许 inline 预览；生产打开下载需审批
 
     # 存储
     storage_backend: str = "local"
