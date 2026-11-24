@@ -100,8 +100,7 @@ def create_app() -> FastAPI:
         except Exception as exc:  # noqa: BLE001
             checks["database"] = f"error: {type(exc).__name__}"
         try:
-            storage = get_storage()
-            checks["storage"] = "ok" if storage.root.exists() else "missing"
+            checks["storage"] = get_storage().health()
         except Exception as exc:  # noqa: BLE001
             checks["storage"] = f"error: {type(exc).__name__}"
         try:

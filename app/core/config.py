@@ -49,8 +49,15 @@ class Settings(BaseSettings):
     allow_original_download: bool = False  # 原件默认只允许 inline 预览；生产打开下载需审批
 
     # 存储
-    storage_backend: str = "local"
+    # 存储：local（默认，存 var/storage）| s3（MinIO/AWS/OSS 的 S3 协议端点）
+    storage_provider: str = "local"
     storage_dir: Path = Path("./var/storage")
+    s3_endpoint_url: str = ""
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
+    s3_bucket: str = "zhixing"
+    s3_region: str = "us-east-1"
+    s3_secure: bool = False
 
     # 检索 / 引用校验
     retrieval_top_k: int = 5
