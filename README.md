@@ -247,3 +247,24 @@ docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUC
 - **复评**：`GET /api/v1/customers/{id}/review-diff` 对比该客户「上一次 vs 最新一次」已生效修订，逐指标输出 before/after/delta/trend；
   趋势按「数值到参考区间的距离」判定（改善/恶化/持平），无参考区间标「无法判断」；前端 `/customers/:id/review`。
 - **数据库迁移**：`alembic upgrade head` 会建 `plan_checkin`（0002_plan_checkin）；SQLite 开发模式启动时也会自动建表。
+
+## 对象存储（MinIO/S3，可选）
+
+默认 `STORAGE_PROVIDER=local`（`var/storage`），离线测试/演示不需要任何对象存储。
+需要多实例或集中存储时：
+
+```powershell
+# 1) 启动 MinIO（compose profile，不会默认启动）
+docker compose --profile storage up -d minio
+# 2) 装可选依赖
+pip install ".[s3]"
+# 3) 先迁移（不删本地文件，可重复跑）
+python scripts/migrate_storage_to_s3.py            # dry-run 看数量
+python scripts/migrate_storage_to_s3.py --apply --verify
+# 4) 切配置并重启
+#    .env: STORAGE_PROVIDER=s3 + S3_ENDPOINT_URL/S3_ACCESS_KEY/S3_SECRET_KEY/S3_BUCKET
+```
+
+- 两种后端 key 规则一致（`{prefix}/{sha[:2]}/{sha}{ext}`），迁移是 1:1 上传；
+- 桶必须**私有**：业务不生成预签名 URL，原件仍走 `GET /reports/{id}/original`（org 校验 + 审计）；
+- `downgrade` 不影响对象存储；切回 `local` 时旧本地文件仍在（迁移脚本不删本地）。

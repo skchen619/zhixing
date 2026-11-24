@@ -113,3 +113,14 @@ npm run dev            # 开发：5173，/api 代理到 8000
 ### 迁移
 - 新增 `alembic/versions/0002_plan_checkin.py`（`plan_checkin` 表 + 唯一约束 `uq_checkin_slot` + 索引）；downgrade 会删打卡表数据，回滚前先备份；
 - `test_schema.py` 已改为支持链式多迁移（22 张表），升级/降级都有测试。
+
+## 十一、对象存储（MinIO/S3，可选）
+
+- `STORAGE_PROVIDER=local`（默认）| `s3`；`get_storage()` 工厂按配置返回，业务层零改动；
+- 协议：`save_bytes / read_bytes / exists / delete / health`；key 规则两种后端一致；
+- S3 后端延迟导入 boto3（`pip install ".[s3]"`），离线环境不需要；
+- 迁移脚本 `scripts/migrate_storage_to_s3.py`：默认 dry-run，`--apply` 才上传，`--verify` 读回校验；
+  **不删本地文件**，可重复跑（已存在跳过）；
+- 安全：私有桶、服务端读取、不生成预签名 URL；`S3_*` 只从环境读取，不进日志；
+- 回滚：切回 `STORAGE_PROVIDER=local` 即可（迁移期间本地文件保留）；
+- 注意：RawText JSON 含 OCR 文本（PII），桶必须私有；后续可加 SSE/生命周期。
