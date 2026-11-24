@@ -1,11 +1,20 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
+import { identityHeaders } from '@/api/client'
 import { clampPage, findQuoteRects } from '@/utils/pdfQuote'
 import type { Rect as PdfRect } from '@/utils/pdfQuote'
 
 const props = defineProps<{ fileUrl: string }>()
 const emit = defineEmits<{ (event: 'loaded', pages: number): void }>()
+
+function isSameOrigin(url: string): boolean {
+  try {
+    return new URL(url, window.location.href).origin === window.location.origin
+  } catch {
+    return false
+  }
+}
 
 interface CanvasRect {
   left: number
@@ -141,7 +150,10 @@ async function open() {
   }
   try {
     const pdfjs = await loadPdfjs()
-    const doc = (await pdfjs.getDocument({ url: props.fileUrl }).promise) as PdfDoc
+    const doc = (await pdfjs.getDocument({
+      url: props.fileUrl,
+      httpHeaders: isSameOrigin(props.fileUrl) ? identityHeaders() : {},
+    }).promise) as PdfDoc
     if (unmounted) {
       await doc.destroy?.()
       return

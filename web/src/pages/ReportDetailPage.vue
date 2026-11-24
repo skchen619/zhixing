@@ -6,6 +6,8 @@ import { ApiError } from '@/api/client'
 import { intakeApi, planApi } from '@/api/endpoints'
 import type { MetricRow, ReportDetail } from '@/api/types'
 import PdfViewer from '@/components/PdfViewer.vue'
+import { useSessionStore } from '@/stores/session'
+import { can } from '@/utils/permissions'
 import {
   GENDER_OPTIONS,
   JUDGMENT_TEXT,
@@ -19,6 +21,11 @@ import {
 const route = useRoute()
 const router = useRouter()
 const reportId = String(route.params.id ?? '')
+const session = useSessionStore()
+const canReview = computed(() => can(session.role, 'report.gate1'))
+const canGenerate = computed(() => can(session.role, 'report.generate'))
+const canReparse = computed(() => can(session.role, 'report.reparse'))
+const isReviewer = computed(() => session.role === 'reviewer')
 
 const detail = ref<ReportDetail | null>(null)
 const loading = ref(false)
@@ -234,6 +241,11 @@ async function generatePlan() {
         </div>
       </div>
 
+      <div v-if="isReviewer" class="alert info">
+        <strong>审核角色只读</strong>
+        <div class="small">报告核对、重新解析与生成方案需咨询师操作；你仍可查看原件、指标与引用。</div>
+      </div>
+
       <div v-if="actionError" class="alert danger">
         {{ actionError }}
         <button v-if="mustRefresh" class="btn ghost" @click="load">刷新</button>
@@ -275,9 +287,10 @@ async function generatePlan() {
       <div v-if="isFailed" class="alert danger">
         <strong>解析失败：{{ detail.report.error_code }}</strong>
         <div class="small">{{ errorHint(detail.report.error_code) }}</div>
-        <button class="btn ghost" :disabled="busy === 'reparse'" @click="reparse">
+        <button v-if="canReparse" class="btn ghost" :disabled="busy === 'reparse'" @click="reparse">
           {{ busy === 'reparse' ? '重新解析中…' : '重新解析' }}
         </button>
+        <span v-else class="muted small">重新解析需咨询师操作</span>
       </div>
 
       <div v-else-if="canReparseDraft" class="alert info">
@@ -287,9 +300,10 @@ async function generatePlan() {
             适用于「旧版本抽取、基础信息没填全」的已抽取草稿；重跑会重新解析 PDF 并生成新的底稿。
           </div>
         </div>
-        <button class="btn" :disabled="busy === 'reparse'" @click="reparse">
+        <button v-if="canReparse" class="btn" :disabled="busy === 'reparse'" @click="reparse">
           {{ busy === 'reparse' ? '重新解析中…' : '按当前规则重新解析' }}
         </button>
+        <span v-else class="muted small">重新解析需咨询师操作</span>
       </div>
 
       <template v-if="revision">
@@ -313,9 +327,10 @@ async function generatePlan() {
             <label>体检日期<input v-model="basic.report_date" type="date" /></label>
           </div>
           <div class="gate-actions">
-            <button class="btn primary" :disabled="!!busy || gate1Done" @click="confirmBasic">
+            <button v-if="canReview" class="btn primary" :disabled="!!busy || gate1Done" @click="confirmBasic">
               {{ gate1Done ? '基础信息已确认' : '确认基础信息' }}
             </button>
+            <span v-else class="muted small">审核角色只读，确认基础信息需咨询师操作</span>
             <span class="muted small">当前修订：{{ revisionStatusText(revision.status) }}</span>
           </div>
         </div>
@@ -374,9 +389,10 @@ async function generatePlan() {
             </tbody>
           </table>
           <div class="gate-actions">
-            <button class="btn primary" :disabled="!!busy" @click="saveMetrics">
+            <button v-if="canReview" class="btn primary" :disabled="!!busy" @click="saveMetrics">
               {{ busy === 'metrics' ? '保存中…' : '保存核对结果' }}
             </button>
+            <span v-else class="muted small">审核角色只读，指标纠偏需咨询师操作</span>
             <span class="muted small">改过的值按「纠偏」提交，未改的按「采纳」提交；提交带 row_version 防并发覆盖。</span>
           </div>
         </div>
@@ -387,12 +403,13 @@ async function generatePlan() {
             全部指标核对完（待审 0）才能生效；生效会切 effective 指针并冻结快照，之后只能新建修订。
           </p>
           <div class="gate-actions">
-            <button class="btn primary" :disabled="!gate3Enabled || !!busy" @click="confirmEffective">
+            <button v-if="canReview" class="btn primary" :disabled="!gate3Enabled || !!busy" @click="confirmEffective">
               {{ isEffective ? '本修订已生效' : '确认生效' }}
             </button>
-            <button v-if="isEffective" class="btn" :disabled="busy === 'plan'" @click="generatePlan">
+            <button v-if="isEffective && canGenerate" class="btn" :disabled="busy === 'plan'" @click="generatePlan">
               {{ busy === 'plan' ? '生成中…' : '生成干预方案' }}
             </button>
+            <span v-if="!canReview" class="muted small">审核角色只读，确认生效与生成方案需咨询师操作</span>
             <span v-if="pendingCount > 0" class="muted small">还有 {{ pendingCount }} 项待审</span>
           </div>
         </div>

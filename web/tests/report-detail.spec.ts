@@ -49,6 +49,7 @@ vi.mock('@/components/PdfViewer.vue', async () => {
 
 import { ApiError } from '@/api/client'
 import ReportDetailPage from '@/pages/ReportDetailPage.vue'
+import { asRole } from './helpers'
 
 function metric(code: string, name: string, value: number, extra: Record<string, unknown> = {}) {
   return {
@@ -303,5 +304,28 @@ describe('报告核对页', () => {
     await flushPromises()
     expect(generatePlanMock).toHaveBeenCalledWith('rev_1')
     expect(pushMock).toHaveBeenCalledWith('/plans/pln_1')
+  })
+})
+
+describe('岗位显隐（T6）', () => {
+  it('审核角色只读：看不到三门禁与生成方案，并给出提示', async () => {
+    asRole('reviewer')
+    const wrapper = await mountReady()
+    const labels = wrapper.findAll('button').map((button) => button.text())
+
+    expect(wrapper.text()).toContain('审核角色只读')
+    expect(labels.some((text) => text.includes('确认基础信息'))).toBe(false)
+    expect(labels.some((text) => text.includes('保存核对结果'))).toBe(false)
+    expect(labels.some((text) => text.includes('确认生效'))).toBe(false)
+    expect(labels.some((text) => text.includes('生成干预方案'))).toBe(false)
+  })
+
+  it('咨询师可以核对报告（门禁按钮可见）', async () => {
+    asRole('consultant')
+    const wrapper = await mountReady()
+    const labels = wrapper.findAll('button').map((button) => button.text())
+
+    expect(labels.some((text) => text.includes('确认基础信息'))).toBe(true)
+    expect(labels.some((text) => text.includes('保存核对结果'))).toBe(true)
   })
 })

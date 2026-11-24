@@ -17,6 +17,18 @@ interface ErrorDetail {
   message?: string
 }
 
+/** 演示身份：后端用 X-User-Email 头识别；真实 SSO 接入后这里换成凭据。 */
+export const IDENTITY_STORAGE_KEY = 'zhixing.demo_email'
+
+export function identityHeaders(): Record<string, string> {
+  try {
+    const email = window.localStorage.getItem(IDENTITY_STORAGE_KEY)
+    return email ? { 'X-User-Email': email } : {}
+  } catch {
+    return {}
+  }
+}
+
 function parseBody(text: string): unknown {
   if (!text) return null
   try {
@@ -50,14 +62,14 @@ async function handle<T>(response: Response): Promise<T> {
 /** 同源请求：开发期由 vite proxy 把 /api 转到 8000，生产由 FastAPI 同进程托管。 */
 export const api = {
   async get<T>(path: string): Promise<T> {
-    const response = await fetch(path, { headers: { Accept: 'application/json' } })
+    const response = await fetch(path, { headers: { Accept: 'application/json', ...identityHeaders() } })
     return handle<T>(response)
   },
 
   async post<T>(path: string, payload?: unknown): Promise<T> {
     const response = await fetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...identityHeaders() },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     })
     return handle<T>(response)
@@ -66,7 +78,7 @@ export const api = {
   async put<T>(path: string, payload?: unknown): Promise<T> {
     const response = await fetch(path, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...identityHeaders() },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     })
     return handle<T>(response)
@@ -79,7 +91,7 @@ export const api = {
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined && value !== null && value !== '') form.append(key, value)
     }
-    const response = await fetch(path, { method: 'POST', body: form })
+    const response = await fetch(path, { method: 'POST', headers: identityHeaders(), body: form })
     return handle<T>(response)
   },
 }

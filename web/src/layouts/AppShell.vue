@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { useSessionStore } from '@/stores/session'
+import { DEMO_IDENTITIES, useSessionStore } from '@/stores/session'
 
 import { NAV_ITEMS, isNavActive } from './nav'
 
@@ -14,9 +14,19 @@ const activePath = computed(
   () => NAV_ITEMS.find((item) => isNavActive(item.path, route.path))?.path ?? '',
 )
 const pageTitle = computed(() => (route.meta?.title as string | undefined) ?? '知衡')
+const selectedEmail = computed(() => session.user?.email ?? '')
+
+onMounted(() => {
+  void session.loadMe()
+})
 
 function onSelect(path: string) {
   if (path !== route.path) void router.push(path)
+}
+
+function onIdentityChange(event: Event) {
+  const email = (event.target as HTMLSelectElement).value
+  void session.switchTo(email)
 }
 </script>
 
@@ -47,8 +57,21 @@ function onSelect(path: string) {
       <el-header height="56px" class="shell-top">
         <div class="shell-title">{{ pageTitle }}</div>
         <div class="shell-top-right">
-          <span class="org">{{ session.orgName }}</span>
+          <span class="org">{{ session.orgName || '—' }}</span>
           <span class="user">{{ session.userName }}</span>
+          <span v-if="session.roleLabel" class="role-badge">{{ session.roleLabel }}</span>
+          <span v-if="session.error" class="identity-error" :title="session.error">身份不可用</span>
+          <select
+            class="identity-select"
+            :value="selectedEmail"
+            aria-label="演示身份切换"
+            @change="onIdentityChange"
+          >
+            <option v-for="identity in DEMO_IDENTITIES" :key="identity.email" :value="identity.email">
+              {{ identity.label }}
+            </option>
+          </select>
+          <span class="demo-note">演示身份（非安全边界）</span>
         </div>
       </el-header>
 

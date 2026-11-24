@@ -12,6 +12,7 @@ vi.mock('@/api/endpoints', () => ({
 }))
 
 import GuidelinesPage from '@/pages/GuidelinesPage.vue'
+import { asRole } from './helpers'
 
 const ROWS = [
   { id: 'gdl_1', title: '代谢综合征干预指南', publisher: '测试医学会', version: 'v2',
@@ -87,5 +88,16 @@ describe('指南库', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('向量化失败')
+  })
+})
+
+describe('岗位显隐（T6）', () => {
+  it('非管理员看不到导入表单与导入按钮', async () => {
+    asRole('consultant')
+    const wrapper = await mountReady()
+
+    expect(wrapper.find('input[data-role="guideline-title"]').exists()).toBe(false)
+    expect(wrapper.findAll('button').some((button) => button.text().includes('导入指南'))).toBe(false)
+    expect(wrapper.text()).toContain('仅管理员')
   })
 })

@@ -4,9 +4,14 @@ import { useRouter } from 'vue-router'
 
 import { intakeApi } from '@/api/endpoints'
 import type { ReportListItem } from '@/api/types'
+import { useSessionStore } from '@/stores/session'
 import { errorHint, formatDate, formatDateTime, reportStatusText } from '@/utils/format'
+import { can } from '@/utils/permissions'
 
 const router = useRouter()
+const session = useSessionStore()
+const canUpload = computed(() => can(session.role, 'report.upload'))
+const canReparse = computed(() => can(session.role, 'report.reparse'))
 
 const MAX_UPLOAD_MB = 20
 const STATUS_FILTERS: { value: string; label: string }[] = [
@@ -117,9 +122,10 @@ async function reparse(row: ReportListItem) {
       </div>
       <div class="page-head-actions">
         <input ref="fileInput" type="file" accept="application/pdf,.pdf" class="hidden-input" @change="onFileChange" />
-        <button class="btn primary" :disabled="uploading" @click="pickFile">
+        <button v-if="canUpload" class="btn primary" :disabled="uploading" @click="pickFile">
           {{ uploading ? '上传解析中…' : '上传 PDF' }}
         </button>
+        <span v-else class="muted small">审核身份只读：上传与重新解析需咨询师操作</span>
       </div>
     </div>
 
@@ -178,7 +184,7 @@ async function reparse(row: ReportListItem) {
           <td>
             <button class="btn primary" @click="openReport(row)">查看详情</button>
             <button
-              v-if="row.status === 'failed'"
+              v-if="row.status === 'failed' && canReparse"
               class="btn link"
               :disabled="reparsingId === row.id"
               @click="reparse(row)"

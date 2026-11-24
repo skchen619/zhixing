@@ -20,6 +20,7 @@ vi.mock('@/api/endpoints', () => ({
 }))
 
 import ReportsPage from '@/pages/ReportsPage.vue'
+import { asRole } from './helpers'
 
 const ROWS = [
   {
@@ -141,5 +142,16 @@ describe('上传', () => {
 
     expect(uploadReportMock).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('20MB')
+  })
+})
+
+describe('岗位显隐（T6）', () => {
+  it('审核角色看不到上传与重新解析，并提示只读', async () => {
+    asRole('reviewer')
+    const wrapper = await mountReady()
+
+    expect(wrapper.findAll('button').some((button) => button.text().includes('上传 PDF'))).toBe(false)
+    expect(wrapper.findAll('button').some((button) => button.text().includes('重新解析'))).toBe(false)
+    expect(wrapper.text()).toContain('审核身份只读')
   })
 })

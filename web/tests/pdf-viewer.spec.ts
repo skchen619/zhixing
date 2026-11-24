@@ -61,10 +61,39 @@ async function mountReady() {
 describe('PdfViewer', () => {
   it('加载原件并渲染第 1 页，显示总页数', async () => {
     const wrapper = await mountReady()
-    expect(getDocumentMock).toHaveBeenCalledWith({ url: '/api/v1/intake/reports/rep_1/original' })
+    expect(getDocumentMock).toHaveBeenCalledWith({
+      url: '/api/v1/intake/reports/rep_1/original',
+      httpHeaders: {},
+    })
     expect(wrapper.text()).toContain('/ 3')
     expect(wrapper.find('canvas').exists()).toBe(true)
     expect(createdPages[0].render).toHaveBeenCalledTimes(1)
+  })
+
+  it('原件请求带演示身份头（审计 actor 与跨机构校验都依赖它）', async () => {
+    window.localStorage.setItem('zhixing.demo_email', 'reviewer@example.com')
+    await mountReady()
+
+    expect(getDocumentMock).toHaveBeenCalledWith({
+      url: '/api/v1/intake/reports/rep_1/original',
+      httpHeaders: { 'X-User-Email': 'reviewer@example.com' },
+    })
+    window.localStorage.clear()
+  })
+
+  it('跨域 fileUrl 不带演示身份头（避免把身份发往第三方）', async () => {
+    window.localStorage.setItem('zhixing.demo_email', 'reviewer@example.com')
+    const wrapper = mount(PdfViewer, {
+      props: { fileUrl: 'https://cdn.example.com/report.pdf' },
+    })
+    await flushPromises()
+
+    expect(getDocumentMock).toHaveBeenCalledWith({
+      url: 'https://cdn.example.com/report.pdf',
+      httpHeaders: {},
+    })
+    window.localStorage.clear()
+    wrapper.unmount()
   })
 
   it('连点两个跳页不会在同一个 canvas 上并发渲染（后一个生效）', async () => {

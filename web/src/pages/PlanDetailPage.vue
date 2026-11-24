@@ -4,11 +4,16 @@ import { useRoute, useRouter } from 'vue-router'
 
 import { planApi } from '@/api/endpoints'
 import type { CheckinsResponse, PlanDetail } from '@/api/types'
+import { useSessionStore } from '@/stores/session'
 import { claimStatusText, formatDate, planStatusText, todayIso } from '@/utils/format'
+import { can } from '@/utils/permissions'
 
 const route = useRoute()
 const router = useRouter()
 const planId = String(route.params.id ?? '')
+const session = useSessionStore()
+const canApprove = computed(() => can(session.role, 'plan.approve'))
+const canCheckin = computed(() => can(session.role, 'plan.checkin'))
 
 const plan = ref<PlanDetail | null>(null)
 const loading = ref(false)
@@ -262,7 +267,7 @@ async function confirmReject() {
                 <td class="muted" style="width: 88px">{{ task.domain }}</td>
                 <td>{{ task.title }}</td>
                 <td class="muted small">{{ task.detail }}</td>
-                <td v-if="plan.status === 'approved'" style="width: 200px; white-space: nowrap">
+                <td v-if="plan.status === 'approved' && canCheckin" style="width: 200px; white-space: nowrap">
                   <span class="muted small" style="margin-right: 6px">
                     完成 {{ doneByTask[task.id]?.done ?? 0 }}
                   </span>
@@ -284,10 +289,11 @@ async function confirmReject() {
         <p class="muted small">
           签发会冻结正文/引用/任务快照，之后不可修改；退回会作废当前版本并记录原因。
         </p>
-        <div v-if="canAct" class="gate-actions">
+        <div v-if="canAct && canApprove" class="gate-actions">
           <button class="btn primary" :disabled="!!busy" @click="openDialog('approve')">签发</button>
           <button class="btn" :disabled="!!busy" @click="openDialog('reject')">退回</button>
         </div>
+        <div v-else-if="canAct" class="muted small">签发/退回需审核角色；咨询师可继续查看引用与任务。</div>
         <div v-else class="muted small">
           {{ isRefused ? '拒答方案不可签发。' : `当前状态 ${planStatusText(plan.status)}，不可再操作。` }}
           <span v-if="plan.approved_by">签发人：{{ plan.approved_by }}</span>

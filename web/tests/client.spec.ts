@@ -15,6 +15,7 @@ function mockFetchOnce(response: Partial<Response> & { textBody?: string }) {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  window.localStorage.clear()
 })
 
 describe('api client', () => {
@@ -54,6 +55,25 @@ describe('api client', () => {
     expect(init.method).toBe('POST')
     expect(init.body).toBeInstanceOf(FormData)
     expect((init.headers as Record<string, string> | undefined)?.['Content-Type']).toBeUndefined()
+  })
+
+  it('localStorage 有演示身份时，所有请求都带 X-User-Email', async () => {
+    window.localStorage.setItem('zhixing.demo_email', 'reviewer@example.com')
+    const fetchMock = mockFetchOnce({ ok: true, textBody: JSON.stringify({ items: [], total: 0 }) })
+
+    await api.get('/api/v1/x')
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect((init.headers as Record<string, string>)['X-User-Email']).toBe('reviewer@example.com')
+  })
+
+  it('没有本地身份时不带 X-User-Email（走后端默认演示账号）', async () => {
+    const fetchMock = mockFetchOnce({ ok: true, textBody: JSON.stringify({ items: [], total: 0 }) })
+
+    await api.get('/api/v1/x')
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect((init.headers as Record<string, string>)['X-User-Email']).toBeUndefined()
   })
 })
 

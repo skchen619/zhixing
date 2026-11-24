@@ -24,6 +24,7 @@ vi.mock('@/api/endpoints', () => ({
 
 import PlanDetailPage from '@/pages/PlanDetailPage.vue'
 import { todayIso } from '@/utils/format'
+import { asRole } from './helpers'
 
 const TODAY = todayIso()
 
@@ -113,5 +114,35 @@ describe('方案打卡', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('方案状态不允许打卡')
+  })
+})
+
+describe('岗位显隐（T6）', () => {
+  it('咨询师看不到签发/退回，但能看到打卡', async () => {
+    asRole('consultant')
+    getPlanMock.mockResolvedValue(planFixture({ status: 'draft' }))
+    const draftWrapper = await mountReady()
+
+    expect(draftWrapper.findAll('button').some((button) => button.text() === '签发')).toBe(false)
+    expect(draftWrapper.findAll('button').some((button) => button.text() === '退回')).toBe(false)
+    expect(draftWrapper.text()).toContain('需审核角色')
+
+    getPlanMock.mockResolvedValue(planFixture())
+    const approvedWrapper = await mountReady()
+    expect(approvedWrapper.findAll('button[data-role="checkin-done"]').length).toBe(2)
+  })
+
+  it('审核能看到签发，但看不到打卡按钮', async () => {
+    asRole('reviewer')
+    getPlanMock.mockResolvedValue(planFixture({ status: 'draft' }))
+    const draftWrapper = await mountReady()
+
+    expect(draftWrapper.findAll('button').some((button) => button.text() === '签发')).toBe(true)
+    expect(draftWrapper.findAll('button').some((button) => button.text() === '退回')).toBe(true)
+    expect(draftWrapper.text()).toContain('门禁 4')
+
+    getPlanMock.mockResolvedValue(planFixture())
+    const approvedWrapper = await mountReady()
+    expect(approvedWrapper.findAll('button[data-role="checkin-done"]').length).toBe(0)
   })
 })

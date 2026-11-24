@@ -3,6 +3,11 @@ import { computed, onMounted, reactive, ref } from 'vue'
 
 import { kbApi } from '@/api/endpoints'
 import type { GuidelineRow } from '@/api/types'
+import { useSessionStore } from '@/stores/session'
+import { can } from '@/utils/permissions'
+
+const session = useSessionStore()
+const canIngest = computed(() => can(session.role, 'guideline.ingest'))
 
 const rows = ref<GuidelineRow[]>([])
 const loading = ref(false)
@@ -65,16 +70,17 @@ async function ingest() {
       </div>
       <div class="page-head-actions">
         <button class="btn ghost" @click="load">刷新</button>
-        <button class="btn primary" :disabled="importing" @click="ingest">
+        <button v-if="canIngest" class="btn primary" :disabled="importing" @click="ingest">
           {{ importing ? '入库中（切分+向量化）…' : '导入指南' }}
         </button>
+        <span v-else class="muted small">仅管理员可导入指南</span>
       </div>
     </div>
 
     <div v-if="error" class="alert danger">加载失败：{{ error }}</div>
     <div v-if="importHint" class="alert info">{{ importHint }}</div>
 
-    <div class="panel">
+    <div v-if="canIngest" class="panel">
       <div class="panel-title">导入指南文本</div>
       <div class="form-grid" style="grid-template-columns: 2fr 1fr">
         <label>标题<input v-model="form.title" data-role="guideline-title" type="text" placeholder="如：代谢综合征干预指南" /></label>
