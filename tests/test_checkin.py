@@ -204,3 +204,16 @@ def test_checkin_rejects_too_old_date(db, org_id):
         )
     assert excinfo.value.code == "VALIDATION_FAILED"
     assert excinfo.value.status_code == 422
+def test_checkin_rejects_date_after_plan_window(db, org_id):
+    """逾期后不能再往 28 天窗口外打卡（否则完成率会超过 100%）。"""
+    plan, tasks = _plan_with_tasks(db, org_id)
+    plan.start_date = TODAY - dt.timedelta(days=40)  # 窗口最后一天 = TODAY-13
+    db.commit()
+
+    with pytest.raises(AppError) as excinfo:
+        checkin_service.upsert_checkin(
+            db, plan.id, tasks[0].id, org_id=org_id, actor_id="usr_t",
+            checkin_date=TODAY, status="done",
+        )
+    assert excinfo.value.code == "VALIDATION_FAILED"
+    assert excinfo.value.status_code == 422

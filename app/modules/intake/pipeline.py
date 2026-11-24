@@ -15,6 +15,7 @@ import json
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.audit import log_audit
 from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
 from app.core.jobs import ensure_stages, run_stages
@@ -368,14 +369,25 @@ def _sync_customer_from_draft(db: Session, report: ExamReport, draft) -> None:
         ).all()
         target = None
         for candidate in candidates:
-            # 同名不一定同人：出生日期都存在且不同 → 不合并（避免把同名人 A/B 的体检混到一份档案）
-            if (draft.basic.birth_date is not None and candidate.birth_date is not None
-                    and candidate.birth_date != draft.basic.birth_date):
+            # 同名不一定同人：本次抽到了出生日期时，必须与老客户完全一致才合并；
+            # 老客户生日为空（占位/旧数据）也不合并——宁可多一份档案，也不把两个人的体检混在一起。
+            if draft.basic.birth_date is not None and candidate.birth_date != draft.basic.birth_date:
                 continue
             target = candidate
             break
         if target is not None:
+            placeholder_id = customer.id
             report.customer_id = target.id
+            log_audit(
+                db,
+                org_id=customer.org_id,
+                actor_id=None,
+                action="intake.customer_merge",
+                object_type="customer",
+                object_id=target.id,
+                before={"placeholder_id": placeholder_id, "report_id": report.id},
+                after={"report_id": report.id, "name": name},
+            )
             # 只有当前占位客户确实没有别的报告时才删，避免误删客户档案
             other_reports = db.scalar(
                 select(func.count()).select_from(ExamReport).where(

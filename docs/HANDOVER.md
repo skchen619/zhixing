@@ -99,7 +99,7 @@ npm run dev            # 开发：5173，/api 代理到 8000
 - 只有**已签发（approved）**方案可打卡；未签发/退回/拒答 → 409；
 - 任务行「完成/跳过」+ 备注；同 (plan, task, date) 幂等 upsert，不产生重复行；
 - 依从性 = **不同打卡日期**的完成天数 / 28（按日期去重，不是打卡行数），方案详情顶部进度条 + 每任务完成次数；
-- 记录写审计 `plan.checkin`（before/after），能回答「谁把哪个任务改成了什么」；
+- 记录写审计 `plan.checkin`（before/after），能回答「谁把哪个任务改成了什么」；打卡窗口 = 计划 start_date 起 28 天，超出 422；
 - 日期由前端传客户当地 `YYYY-MM-DD`，服务端校验不晚于今天（跨时区生产化时再改）。
 
 ### 复评
@@ -108,8 +108,8 @@ npm run dev            # 开发：5173，/api 代理到 8000
 - 趋势规则：`metric_dict` 没有 direction 字段，所以用「到参考区间距离」：距离变小=改善、变大=恶化、相等=持平；
   无参考区间 → `unknown`（UI 标「无法判断」，不伪造结论）；
 - 「用最新报告生成新方案」复用现有生成链路（按最新生效修订重跑检索+引用校验）；
-- 不足两份生效报告 → 空态提示先补一份生效报告。
+- 不足两份生效报告 → 空态提示先补一份生效报告；\n- 同一客户多次上传按「同名 + 生日一致」自动合并（合并写审计 `intake.customer_merge`，生日冲突不合并）；
 
 ### 迁移
-- 新增 `alembic/versions/0002_plan_checkin.py`（`plan_checkin` 表 + 唯一约束 `uq_checkin_slot` + 索引）；
+- 新增 `alembic/versions/0002_plan_checkin.py`（`plan_checkin` 表 + 唯一约束 `uq_checkin_slot` + 索引）；downgrade 会删打卡表数据，回滚前先备份；
 - `test_schema.py` 已改为支持链式多迁移（22 张表），升级/降级都有测试。

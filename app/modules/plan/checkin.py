@@ -12,6 +12,7 @@ import datetime as dt
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.audit import log_audit
@@ -79,11 +80,21 @@ def upsert_checkin(
         )
     if status not in CHECKIN_STATUSES:
         raise AppError(ErrorCode.VALIDATION_FAILED, f"打卡状态只能是 {CHECKIN_STATUSES}", 422)
-    if checkin_date > dt.date.today():
+    today = dt.date.today()
+    if checkin_date > today:
         raise AppError(ErrorCode.VALIDATION_FAILED, "打卡日期不能晚于今天", 422)
-    earliest = plan.start_date or (dt.date.today() - dt.timedelta(days=90))
+    earliest = plan.start_date or (today - dt.timedelta(days=90))
     if checkin_date < earliest:
         raise AppError(ErrorCode.VALIDATION_FAILED, f"打卡日期不能早于计划开始日期 {earliest}", 422)
+    # 计划是 28 天窗口：逾期后不能再往窗口外打卡，否则完成率会超过 100%
+    if plan.start_date is not None:
+        window_end = plan.start_date + dt.timedelta(days=PLAN_DAYS - 1)
+        if checkin_date > window_end:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"打卡日期超出计划窗口（最后一天 {window_end}），请调整计划或走复评",
+                422,
+            )
     if note is not None and len(note) > 200:
         raise AppError(ErrorCode.VALIDATION_FAILED, "备注不能超过 200 字", 422)
 

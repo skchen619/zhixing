@@ -266,3 +266,36 @@ def test_sync_customer_does_not_merge_homonym_with_different_birth(db, org_id):
     db.commit()
 
     assert report.customer_id != existing.id, "出生日期不同不能合并到老客户"
+def test_sync_customer_does_not_merge_when_existing_birth_missing(db, org_id):
+    """本次抽到生日、老客户生日为空时也不合并（宁可多一份档案，也不混人）。"""
+    from types import SimpleNamespace
+
+    from app.modules.intake.pipeline import _sync_customer_from_draft
+    from app.models.base import utcnow
+    from app.models.domain import Customer
+    from app.models.intake import ExamReport
+
+    existing = Customer(
+        org_id=org_id, name="李娜", gender="female", birth_date=None,
+        source_system="upload", note="auto:from_report",
+    )
+    placeholder = Customer(
+        org_id=org_id, name="待确认客户-def456", gender="unknown",
+        source_system="upload", note="auto:from_report",
+    )
+    db.add_all([existing, placeholder])
+    db.flush()
+    report = ExamReport(
+        org_id=org_id, customer_id=placeholder.id, status="extracted",
+        file_key="reports/merge2.pdf", file_sha256="sha-merge-2", received_at=utcnow(),
+    )
+    db.add(report)
+    db.commit()
+
+    draft = SimpleNamespace(basic=SimpleNamespace(
+        name="李娜", gender="female", birth_date=dt.date(1992, 5, 20), report_date=None,
+    ))
+    _sync_customer_from_draft(db, report, draft)
+    db.commit()
+
+    assert report.customer_id != existing.id
