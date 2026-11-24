@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_demo_user
+from app.core.rate_limit import enforce_rate_limit
 from app.models.domain import User
 from app.modules.review import service
 
@@ -19,6 +20,7 @@ def metric_trend(
     db: Session = Depends(get_db),
     user: User = Depends(get_demo_user),
 ) -> dict:
+    enforce_rate_limit(user, "review")
     code_list = [code.strip() for code in codes.split(",") if code.strip()] if codes else None
     return service.metric_trend(db, customer_id, org_id=user.org_id, codes=code_list, limit=limit)
 
@@ -29,4 +31,5 @@ def review_diff(
     db: Session = Depends(get_db),
     user: User = Depends(get_demo_user),
 ) -> dict:
+    enforce_rate_limit(user, "review")
     return service.review_diff(db, customer_id, org_id=user.org_id)

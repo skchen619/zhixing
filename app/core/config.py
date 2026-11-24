@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     trusted_hosts: str = "127.0.0.1,localhost,testserver"  # Host 白名单，防 DNS rebinding
     allow_original_download: bool = False  # 原件默认只允许 inline 预览；生产打开下载需审批
 
+    # 接口限流（单进程内存滑动窗口；多 worker 各自计数，分布式限流另立 feature）
+    rate_limit_enabled: bool = True
+    rate_limit_original_per_min: int = Field(30, gt=0)
+    rate_limit_checkin_per_min: int = Field(60, gt=0)
+    rate_limit_review_per_min: int = Field(60, gt=0)
+    rate_limit_window_seconds: int = Field(60, gt=0)
+
     # 存储
     # 存储：local（默认，存 var/storage）| s3（MinIO/AWS/OSS 的 S3 协议端点）
     storage_provider: str = "local"

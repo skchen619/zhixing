@@ -11,9 +11,10 @@ class AppError(HTTPException):
     """业务错误：统一 {code, message, detail} 结构。"""
 
     def __init__(self, code: str, message: str, http_status: int = status.HTTP_400_BAD_REQUEST,
-                 detail: dict | None = None) -> None:
+                 detail: dict | None = None, headers: dict[str, str] | None = None) -> None:
         super().__init__(status_code=http_status,
-                         detail={"code": code, "message": message, "detail": detail or {}})
+                         detail={"code": code, "message": message, "detail": detail or {}},
+                         headers=headers)
         self.code = code
         self.message = message
 
@@ -25,6 +26,7 @@ class ErrorCode:
     INVALID_STATE = "INVALID_STATE"
     VALIDATION_FAILED = "VALIDATION_FAILED"
     PERMISSION_DENIED = "PERMISSION_DENIED"  # 角色不足 / 账号停用（403）
+    RATE_LIMITED = "RATE_LIMITED"            # 频率超限（429，带 Retry-After）
     # 抽取
     PARSE_FAILED = "PARSE_FAILED"
     EXTRACTION_FAILED = "EXTRACTION_FAILED"

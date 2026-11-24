@@ -21,11 +21,22 @@ os.environ["TASK_MODE"] = "inline"
 os.environ["STORAGE_DIR"] = "./var/test-storage"
 # .env 切到 s3 后不能让测试去打真实对象存储：测试永远用本地后端
 os.environ["STORAGE_PROVIDER"] = "local"
+# 本地 .env 可能为了演示关闭限流；测试必须固定开启，限额由用例 monkeypatch
+os.environ["RATE_LIMIT_ENABLED"] = "true"
 
 import pytest  # noqa: E402
 
 from app.core.db import SessionLocal, engine  # noqa: E402
 from app.models import Base  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    from app.core.rate_limit import reset_rate_limiter
+
+    reset_rate_limiter()
+    yield
+    reset_rate_limiter()
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -15,6 +15,7 @@ from app.api.deps import get_db, get_demo_user, require_role
 from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
 from app.core.roles import ROLE_ADMIN, ROLE_CONSULTANT
+from app.core.rate_limit import enforce_rate_limit
 from app.models.domain import User
 from app.modules.intake import service
 from app.modules.intake.schemas import (
@@ -127,6 +128,7 @@ def get_original(
     db: Session = Depends(get_db),
     user: User = Depends(get_demo_user),
 ) -> Response:
+    enforce_rate_limit(user, "original")
     data, filename = service.open_original(db, report_id, org_id=user.org_id, actor_id=user.id)
     disposition = "attachment" if settings.allow_original_download else "inline"
     return Response(

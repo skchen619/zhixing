@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_demo_user, get_org_id, require_role
 from app.core.roles import ROLE_ADMIN, ROLE_CONSULTANT, ROLE_REVIEWER
+from app.core.rate_limit import enforce_rate_limit
 from app.models.domain import User
 from app.modules.plan import checkin, generator, policy, service
 
@@ -111,6 +112,7 @@ def upsert_checkin(
     db: Session = Depends(get_db),
     user: User = Depends(require_role(ROLE_CONSULTANT, ROLE_ADMIN)),
 ) -> dict:
+    enforce_rate_limit(user, "checkin")
     return checkin.upsert_checkin(
         db, plan_id, task_id,
         org_id=user.org_id, actor_id=user.id,
