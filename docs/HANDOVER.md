@@ -9,7 +9,8 @@
 **知衡 · 检后健康干预平台**：体检报告（含扫描件）→ 指标结构化 → 四道人工门禁 → 可溯源干预方案 + 28 天计划。
 核心约束：**AI 只出底稿，人点确认才生效；每条建议必须能指回指南条款，没有依据就拒答。**
 
-- 后端 112 个 pytest + 前端 44 个 vitest 全绿（离线可跑，SQLite + fake 模型）\n- 前端已迁移到 Vue 3 SPA（`web/`）；旧 Jinja2 页面保留在 `/legacy/*` 作回滚兜底
+- 后端 131 个 pytest + 前端 70 个 vitest 全绿（离线可跑，SQLite + fake 模型）
+- 前端已迁移到 Vue 3 SPA（`web/`）；旧 Jinja2 页面保留在 `/legacy/*` 作回滚兜底
 - 构建校验：compileall 0 错、全包导入、alembic 迁移 21 表与 ORM 一一对应
 - 真实模型实测（qwen-plus + text-embedding-v3 + qwen-vl-ocr）：外部 15 份真实版式报告 **15/15** 可解析（含 2 份扫描件）
 
@@ -19,7 +20,8 @@
 python -m venv .venv && .venv\Scripts\activate
 pip install -e ".[dev]"
 python scripts/dev_bootstrap.py          # 建演示机构/指标字典/示例指南
-cd web && npm install && npm run build   # 前端构建（首次/前端改动后）\nuvicorn app.main:app --reload --port 8000
+cd web && npm install && npm run build   # 前端构建（首次/前端改动后）
+uvicorn app.main:app --reload --port 8000
 # 管理后台 http://127.0.0.1:8000/    API 文档 /docs
 ```
 
@@ -69,7 +71,7 @@ cd web && npm install && npm run build   # 前端构建（首次/前端改动后
 cd web
 npm install            # 首次
 npm run build          # 产出 web/dist；FastAPI 自动托管 / 与 /assets（构建产物不入库）
-npm test               # vitest（46 例）
+npm test               # vitest（70 例）
 npm run dev            # 开发：5173，/api 代理到 8000
 ```
 

@@ -106,3 +106,50 @@ def test_original_download_flag_switches_to_attachment(client, db, org_id, monke
 
     assert response.status_code == 200
     assert response.headers["content-disposition"].startswith("attachment")
+
+def test_original_404_has_no_store(client, db, org_id):
+    """错误分支也不能被浏览器缓存（404 响应同样要不缓存）。"""
+    from app.models.domain import Customer
+
+    customer = Customer(org_id=org_id, name="不缓存客户", source_system="test")
+    db.add(customer)
+    db.flush()
+    report = ExamReport(
+        org_id=org_id, customer_id=customer.id, status="extracted",
+        file_key="reports/not-there.pdf", file_sha256="sha-orig-404-nostore", received_at=utcnow(),
+    )
+    db.add(report)
+    db.commit()
+
+    response = client.get(f"/api/v1/intake/reports/{report.id}/original")
+
+    assert response.status_code == 404
+    assert response.headers.get("cache-control") == "no-store"
+
+
+def test_original_cross_org_is_audited_as_denied(client, db, org_id):
+    """越权尝试要看得到痕迹（谁尝试看了哪份别家原件），但不返回文件内容。"""
+    from app.models.domain import Org
+
+    other = Org(id="org_orig_denied", name="另一家机构", slug="orig-denied-org")
+    db.add(other)
+    db.flush()
+    customer = Customer(org_id=other.id, name="别家客户2", source_system="test")
+    db.add(customer)
+    db.flush()
+    key = get_storage().save_bytes(_good_pdf(), prefix="reports", filename="denied.pdf")
+    report = ExamReport(
+        org_id=other.id, customer_id=customer.id, status="extracted",
+        file_key=key, file_sha256="sha-orig-denied", received_at=utcnow(),
+    )
+    db.add(report)
+    db.commit()
+
+    response = client.get(f"/api/v1/intake/reports/{report.id}/original")
+    assert response.status_code == 404
+
+    denied = db.scalars(
+        select(AuditLog).where(AuditLog.action == "intake.view_original_denied")
+    ).all()
+    assert denied, "越权查看尝试必须留审计（security event）"
+    assert denied[-1].object_id == report.id

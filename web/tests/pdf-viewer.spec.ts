@@ -15,8 +15,16 @@ const TEXT_ITEMS = [
   { str: '7.32 mmol/L', transform: [1, 0, 0, 1, 150, 700], width: 80, height: 10 },
 ]
 
-function fakePage(pageNo: number, withText: boolean) {
-  return {
+interface FakePage {
+  getViewport: (opts: { scale: number }) => { width: number; height: number; transform: number[] }
+  render: ReturnType<typeof vi.fn>
+  getTextContent: ReturnType<typeof vi.fn>
+}
+
+const createdPages: FakePage[] = []
+
+function fakePage(pageNo: number, withText: boolean): FakePage {
+  const page = {
     getViewport: ({ scale }: { scale: number }) => ({
       width: 600 * scale,
       height: 800 * scale,
@@ -25,6 +33,8 @@ function fakePage(pageNo: number, withText: boolean) {
     render: vi.fn().mockResolvedValue(undefined),
     getTextContent: vi.fn().mockResolvedValue({ items: withText && pageNo === 1 ? TEXT_ITEMS : [] }),
   }
+  createdPages.push(page)
+  return page
 }
 
 function fakeDoc() {
@@ -35,6 +45,9 @@ function fakeDoc() {
 }
 
 beforeEach(() => {
+  createdPages.length = 0
+  // jsdom 没有 canvas 2d context；stub 一个，让组件真的走到 page.render（否则绘图被静默跳过）
+  HTMLCanvasElement.prototype.getContext = vi.fn(() => ({ setTransform: vi.fn() })) as never
   getDocumentMock.mockReset()
   getDocumentMock.mockReturnValue({ promise: Promise.resolve(fakeDoc()) })
 })
@@ -51,6 +64,20 @@ describe('PdfViewer', () => {
     expect(getDocumentMock).toHaveBeenCalledWith({ url: '/api/v1/intake/reports/rep_1/original' })
     expect(wrapper.text()).toContain('/ 3')
     expect(wrapper.find('canvas').exists()).toBe(true)
+    expect(createdPages[0].render).toHaveBeenCalledTimes(1)
+  })
+
+  it('连点两个跳页不会在同一个 canvas 上并发渲染（后一个生效）', async () => {
+    const wrapper = await mountReady()
+    const vm = wrapper.vm as unknown as { goToPage: (n: number, q?: string) => Promise<void>; currentPage: number }
+
+    const first = vm.goToPage(2)
+    const second = vm.goToPage(3)
+    await Promise.all([first, second])
+    await flushPromises()
+
+    expect(vm.currentPage).toBe(3)
+    expect(wrapper.text()).not.toContain('原件加载失败')
   })
 
   it('翻页与页码输入', async () => {
@@ -90,6 +117,81 @@ describe('PdfViewer', () => {
     expect(wrapper.findAll('.pdf-hit').length).toBe(0)
   })
 
+
+  it('文档还没加载完就点「第 N 页」：跳页请求不能丢', async () => {
+    let resolveDoc: (value: unknown) => void = () => undefined
+    getDocumentMock.mockReturnValueOnce({
+      promise: new Promise((resolve) => {
+        resolveDoc = resolve
+      }),
+    })
+    const wrapper = mount(PdfViewer, { props: { fileUrl: '/api/v1/intake/reports/rep_1/original' } })
+    const vm = wrapper.vm as unknown as { goToPage: (n: number, q?: string) => Promise<void> }
+    const doc = fakeDoc()
+
+    const pending = vm.goToPage(2, '空腹血糖')
+    resolveDoc(doc)
+    await pending
+    await flushPromises()
+
+    expect(doc.getPage).toHaveBeenCalledWith(2)
+  })
+
+  it('组件卸载时销毁 pdf 文档（释放 worker/内存）', async () => {
+    const doc = fakeDoc()
+    ;(doc as unknown as { destroy: () => Promise<void> }).destroy = vi.fn().mockResolvedValue(undefined)
+    getDocumentMock.mockReturnValueOnce({ promise: Promise.resolve(doc) })
+    const wrapper = mount(PdfViewer, { props: { fileUrl: '/api/v1/intake/reports/rep_1/original' } })
+    await flushPromises()
+
+    wrapper.unmount()
+    expect((doc as unknown as { destroy: () => Promise<void> }).destroy).toHaveBeenCalled()
+  })
+
+
+  it('加载未完成就卸载：迟到的文档也会被销毁（不留 worker）', async () => {
+    let resolveDoc: (value: unknown) => void = () => undefined
+    const doc = fakeDoc()
+    ;(doc as unknown as { destroy: () => Promise<void> }).destroy = vi.fn().mockResolvedValue(undefined)
+    getDocumentMock.mockReturnValueOnce({
+      promise: new Promise((resolve) => {
+        resolveDoc = resolve
+      }),
+    })
+    const wrapper = mount(PdfViewer, { props: { fileUrl: '/api/v1/intake/reports/rep_1/original' } })
+
+    wrapper.unmount()
+    resolveDoc(doc)
+    await flushPromises()
+
+    expect((doc as unknown as { destroy: () => Promise<void> }).destroy).toHaveBeenCalled()
+  })
+
+  it('加载失败后点重试，成功后真的把第 1 页画出来', async () => {
+    getDocumentMock.mockReturnValueOnce({ promise: Promise.reject(new Error('404')) })
+    const wrapper = await mountReady()
+    expect(wrapper.text()).toContain('原件加载失败')
+
+    getDocumentMock.mockReturnValueOnce({ promise: Promise.resolve(fakeDoc()) })
+    const retry = wrapper.findAll('button').find((item) => item.text().includes('重试'))
+    await retry!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('原件加载失败')
+    expect(createdPages.some((page) => page.render.mock.calls.length > 0)).toBe(true)
+  })
+  it('缩放后保留当前页的引文高亮', async () => {
+    const wrapper = await mountReady()
+    const vm = wrapper.vm as unknown as { goToPage: (n: number, q?: string) => Promise<void> }
+    await vm.goToPage(1, '空腹血糖 7.32')
+    await flushPromises()
+    expect(wrapper.findAll('.pdf-hit').length).toBeGreaterThan(0)
+
+    const plus = wrapper.findAll('button').find((item) => item.text().includes('＋'))
+    await plus!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.pdf-hit').length).toBeGreaterThan(0)
+  })
   it('原件加载失败显示错误与重试按钮', async () => {
     getDocumentMock.mockReturnValueOnce({ promise: Promise.reject(new Error('404 Not Found')) })
     const wrapper = await mountReady()

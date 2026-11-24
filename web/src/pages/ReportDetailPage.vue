@@ -296,7 +296,7 @@ async function generatePlan() {
         <div class="panel">
           <div class="panel-title">
             门禁 1 · 核对基础信息
-            <button class="btn ghost" style="margin-left: 8px" @click="openOriginal(1)">查看原件</button>
+            <button class="btn ghost" style="margin-left: 8px" @click="openOriginal(1)">查看原件（第 1 页）</button>
           </div>
           <p class="muted small">
             姓名/性别/出生日期/年龄是档案主键，错一处会污染全链；OCR/抽取可能错，必须人工确认。

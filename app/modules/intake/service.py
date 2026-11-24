@@ -734,6 +734,17 @@ def open_original(db: Session, report_id: str, *, org_id: str | None = None,
     """
     report = _get_report(db, report_id)
     if org_id is not None and report.org_id != org_id:
+        # 越权尝试也留痕：谁尝试看了哪份别家原件（security event），但绝不返回内容
+        log_audit(
+            db,
+            org_id=org_id,
+            actor_id=actor_id,
+            action="intake.view_original_denied",
+            object_type="exam_report",
+            object_id=report.id,
+            after={"reason": "org_mismatch"},
+        )
+        db.commit()
         raise AppError(ErrorCode.NOT_FOUND, f"报告不存在: {report_id}", 404)
     try:
         data = get_storage().read_bytes(report.file_key)
