@@ -9,7 +9,7 @@
 **知衡 · 检后健康干预平台**：体检报告（含扫描件）→ 指标结构化 → 四道人工门禁 → 可溯源干预方案 + 28 天计划。
 核心约束：**AI 只出底稿，人点确认才生效；每条建议必须能指回指南条款，没有依据就拒答。**
 
-- 后端 131 个 pytest + 前端 70 个 vitest 全绿（离线可跑，SQLite + fake 模型）
+- 后端 146 个 pytest + 前端 78 个 vitest 全绿（离线可跑，SQLite + fake 模型）
 - 前端已迁移到 Vue 3 SPA（`web/`）；旧 Jinja2 页面保留在 `/legacy/*` 作回滚兜底
 - 构建校验：compileall 0 错、全包导入、alembic 迁移 21 表与 ORM 一一对应
 - 真实模型实测（qwen-plus + text-embedding-v3 + qwen-vl-ocr）：外部 15 份真实版式报告 **15/15** 可解析（含 2 份扫描件）
@@ -71,7 +71,7 @@ uvicorn app.main:app --reload --port 8000
 cd web
 npm install            # 首次
 npm run build          # 产出 web/dist；FastAPI 自动托管 / 与 /assets（构建产物不入库）
-npm test               # vitest（70 例）
+npm test               # vitest（78 例）
 npm run dev            # 开发：5173，/api 代理到 8000
 ```
 
@@ -93,3 +93,23 @@ npm run dev            # 开发：5173，/api 代理到 8000
 - 扫描件无文本层坐标：只跳页 + 提示整页比对，不做假高亮；
 - 验收：打开任意已解析报告 → 点「查看原件」→ 左栏出现 PDF → 点指标行「第 N 页」→ 左栏跳到该页；文本 PDF 有黄色高亮，扫描件有提示；
 - 注意：`pdfjs-dist` worker 约 1.2MB，已随 dist 打包并动态 import，不影响首屏；`npm install` 偶发网络失败需重试。
+## 十、打卡与复评（P1 第一批）
+
+### 打卡
+- 只有**已签发（approved）**方案可打卡；未签发/退回/拒答 → 409；
+- 任务行「完成/跳过」+ 备注；同 (plan, task, date) 幂等 upsert，不产生重复行；
+- 依从性 = 完成天数 / 28，方案详情顶部进度条 + 每任务完成次数；
+- 记录写审计 `plan.checkin`（before/after），能回答「谁把哪个任务改成了什么」；
+- 日期由前端传客户当地 `YYYY-MM-DD`，服务端校验不晚于今天（跨时区生产化时再改）。
+
+### 复评
+- 入口：已签发方案详情右上角「复评对比」→ `/customers/{id}/review`；
+- 对比对象：该客户**最近两次已生效修订**（draft/confirmed 不参与）；
+- 趋势规则：`metric_dict` 没有 direction 字段，所以用「到参考区间距离」：距离变小=改善、变大=恶化、相等=持平；
+  无参考区间 → `unknown`（UI 标「无法判断」，不伪造结论）；
+- 「用最新报告生成新方案」复用现有生成链路（按最新生效修订重跑检索+引用校验）；
+- 不足两份生效报告 → 空态提示先补一份生效报告。
+
+### 迁移
+- 新增 `alembic/versions/0002_plan_checkin.py`（`plan_checkin` 表 + 唯一约束 `uq_checkin_slot` + 索引）；
+- `test_schema.py` 已改为支持链式多迁移（22 张表），升级/降级都有测试。

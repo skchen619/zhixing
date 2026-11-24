@@ -84,8 +84,8 @@ python scripts/eval_citation.py --dataset data/eval/base --limit 5  # 端到端�
 python scripts/eval_external.py  # 外部版式巡检（默认跑课程包 15 份别的报告，验证不是只认自家格式）
 python scripts/cost_report.py    # 成本/延迟报表（按任务类型聚合 ai_trace）
 python scripts/smoke_e2e.py      # 一条命令跑通「上传→门禁→检索→方案→签发→评测」
-pytest -q                        # 后端测试（131 个，离线可跑）
-cd web && npm test               # 前端测试（70 个，vitest）
+pytest -q                        # 后端测试（146 个，离线可跑）
+cd web && npm test               # 前端测试（78 个，vitest）
 ```
 
 ## 实测基线（`LLM_PROVIDER=qwen`，qwen-plus + text-embedding-v3，20 条评测用例）
@@ -170,7 +170,7 @@ templates/     Jinja2 模板（base + 6 个页面）
 static/       样式与原生 JS（app.css 一套变量主题 + 5 个页面脚本）
 alembic/       迁移脚本
 scripts/       引导、造数据、跑评测、预检、成本报表
-tests/         pytest（131 个，全部离线可跑）
+tests/         pytest（146 个，全部离线可跑）
 docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUCT_MAP.md（功能图）/ HANDOVER.md（交接摘要）
 ```
 
@@ -240,3 +240,10 @@ docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUC
 - 下载：默认禁止，配置 `ALLOW_ORIGINAL_DOWNLOAD=true` 才返回 `attachment`；不返回原文件名（用 report_id.pdf）
 - PDF.js（`pdfjs-dist`）随 `web/dist` 自托管，worker 动态加载；CSP 只额外放宽 `worker-src 'self' blob:`
 - 审计与 PII：原件只在浏览器内存中渲染，不额外落盘、不送第三方预览服务
+## 打卡与复评（P1 第一批）
+
+- **打卡**：已签发方案在详情页按任务打卡（完成/跳过 + 备注），同任务同天幂等；依从性 = 完成天数 / 28；
+  接口 `POST /api/v1/plans/{id}/tasks/{task_id}/checkins`、`GET /api/v1/plans/{id}/checkins`；每次打卡写审计 `plan.checkin`。
+- **复评**：`GET /api/v1/customers/{id}/review-diff` 对比该客户「上一次 vs 最新一次」已生效修订，逐指标输出 before/after/delta/trend；
+  趋势按「数值到参考区间的距离」判定（改善/恶化/持平），无参考区间标「无法判断」；前端 `/customers/:id/review`。
+- **数据库迁移**：`alembic upgrade head` 会建 `plan_checkin`（0002_plan_checkin）；SQLite 开发模式启动时也会自动建表。
