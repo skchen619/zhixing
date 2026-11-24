@@ -6,6 +6,7 @@ from app.modules.eval.router import router as eval_router
 from app.modules.intake.router import router as intake_router
 from app.modules.kb.router import router as kb_router
 from app.modules.plan.router import router as plan_router
+from app.modules.review.router import router as review_router
 
 api_router = APIRouter(prefix="/api/v1")
 
@@ -14,5 +15,6 @@ api_router.include_router(kb_router, prefix="/kb", tags=["kb"])
 api_router.include_router(plan_router, prefix="/plans", tags=["plan"])
 api_router.include_router(eval_router, prefix="/eval", tags=["eval"])
 api_router.include_router(dashboard_router, prefix="/dashboard", tags=["dashboard"])
+api_router.include_router(review_router, prefix="/customers", tags=["review"])
 
 __all__ = ["api_router"]
