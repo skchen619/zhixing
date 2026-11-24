@@ -84,8 +84,8 @@ python scripts/eval_citation.py --dataset data/eval/base --limit 5  # 端到端�
 python scripts/eval_external.py  # 外部版式巡检（默认跑课程包 15 份别的报告，验证不是只认自家格式）
 python scripts/cost_report.py    # 成本/延迟报表（按任务类型聚合 ai_trace）
 python scripts/smoke_e2e.py      # 一条命令跑通「上传→门禁→检索→方案→签发→评测」
-pytest -q                        # 后端测试（223 个，离线可跑）
-cd web && npm test               # 前端测试（96 个，vitest）
+pytest -q                        # 后端测试（240 个，离线可跑）
+cd web && npm test               # 前端测试（100 个，vitest）
 ```
 
 ## 实测基线（`LLM_PROVIDER=qwen`，qwen-plus + text-embedding-v3，20 条评测用例）
@@ -170,7 +170,7 @@ templates/     Jinja2 模板（base + 6 个页面）
 static/       样式与原生 JS（app.css 一套变量主题 + 5 个页面脚本）
 alembic/       迁移脚本
 scripts/       引导、造数据、跑评测、预检、成本报表
-tests/         pytest（223 个，全部离线可跑）
+tests/         pytest（240 个，全部离线可跑）
 docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUCT_MAP.md（功能图）/ HANDOVER.md（交接摘要）
 ```
 
@@ -295,3 +295,20 @@ python scripts/migrate_storage_to_s3.py --apply --verify
   `0004_guideline_org_unique` 调整指南唯一约束（有跨机构同名数据时降级会显式拒绝）。
   公共指南（`org_id=NULL`）唯一性由应用查询保证（DB 唯一约束对 NULL 不生效）。
 - 遗留：`X-User-Email` 可伪造（H5），真实 SSO/OAuth 仍是 P1；评测数据是全局的，所以评测入口只给管理员。
+
+## 接口限流（v0.8）
+
+单进程内存滑动窗口（`app/core/rate_limit.py`），只包四个敏感端点：
+
+| 端点 | 默认限额（60s 窗口） |
+| --- | --- |
+| `GET /api/v1/intake/reports/{id}/original` | 30 次/用户 |
+| `POST /api/v1/plans/{id}/tasks/{task_id}/checkins` | 60 次/用户 |
+| `GET /api/v1/customers/{id}/metric-trend` + `/review-diff` | 共享 60 次/用户 |
+
+- 超限：`429` + `{code: "RATE_LIMITED", detail: {retry_after_s}}` + `Retry-After` 秒数；**429 不写审计**（避免越限越写）。
+- 顺序固定：认证 404 → 角色 403 → 限流 429 → 业务；限流检查在端点函数第一行，不依赖 FastAPI 子依赖顺序。
+- 配置：`RATE_LIMIT_ENABLED`、`RATE_LIMIT_ORIGINAL_PER_MIN`、`RATE_LIMIT_CHECKIN_PER_MIN`、`RATE_LIMIT_REVIEW_PER_MIN`、
+  `RATE_LIMIT_WINDOW_SECONDS`；0/负数启动报错。前端 PDF 原件 429 显示中文提示。
+- 局限：计数在进程内，多 worker/多实例各自计数，总限额 = 单进程限额 × 进程数；需要全局一致时另做 Redis 限流。
+  `X-User-Email` 可伪造，限流只防同一合法身份被脚本放大，不是抗攻击边界。

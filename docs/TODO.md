@@ -1,8 +1,8 @@
 # 待办总览（TODO / 交接清单）
 
-> 更新：2026-11-24 收尾。当前基线 `96257dc`，tag **`v0.6.0-storage`**（权限矩阵完成后计划 `v0.7.0-rbac`），测试 **pytest 223 / vitest 96 / build 通过**。
+> 更新：2026-11-24 收尾。当前基线 `4349953` / tag `v0.7.0-rbac`（接口限流完成后计划 `v0.8.0-rate-limit`），测试 **pytest 240 / vitest 100 / build 通过**。
 > 各阶段细节见 `docs/HANDOVER.md` 与 `.devflow/reviews/`。
-> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6) → multi-tenant-rbac(V0.7)
+> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6) → multi-tenant-rbac(V0.7) → api-rate-limit(V0.8)
 
 ## 0. 已收尾：minio-storage（v0.6.0-storage）
 
@@ -19,7 +19,7 @@
 - [x] **多租户权限矩阵**（v0.7）：角色（咨询师/审核/管理员）+ **存量接口按 id 取对象补 org 过滤**（安全报告 H4/A1；已修）；
   详见 README「多租户与权限矩阵」、HANDOVER 第十二节；遗留：`X-User-Email` 可伪造（SSO 仍 P1）
 - [ ] **原件水印**：PDF 预览/导出叠加「机构+操作人+时间」（安全报告 H3 预留了钩子位）
-- [ ] **接口限流**：原件、打卡、复评（防审计刷写/枚举）
+- [x] **接口限流**（v0.8）：原件 30/min、打卡 60/min、复评两接口共享 60/min；429 + `Retry-After`，429 不写审计；单进程内存（多 worker 各自计数，分布式另立 feature）
 - [ ] **复评读取审计**：`review.view` 事件（安全报告 H1）
 - [ ] `/docs`、`/health/deps` 对外关闭或加鉴权（安全报告 H2）
 - [ ] 演示身份 `X-User-Email` → SSO/OAuth（安全报告 H5）
@@ -56,7 +56,7 @@
 | 类别 | 项 | 出处 |
 | --- | --- | --- |
 | 安全债 | 存量接口按 id 取对象无 org 过滤 | `2026-11-22-ocr-code-review.md` / `2026-11-24-checkin-review-security.md` H4 |
-| 安全债 | 原件/打卡/复评无限流；复评读取无审计 | 同上 H1–H2 |
+| 安全债 | 复评读取无审计（限流已做） | `2026-11-24-checkin-review-security.md` H1 |
 | 数据 | 同人客户历史未合并；合成 PDF 无生日时按姓名合并（演示便利） | 打卡安全报告 H3/H5 |
 | 前端 | 无 E2E；PDF.js worker 1.27MB；分页缺失 | vue-spa / original-pdf-review 审查报告 |
 | 运维 | 原件整块读内存（≤20MB）；无备份策略；`downgrade 0001` 会删打卡数据 | HANDOVER / 安全报告 |

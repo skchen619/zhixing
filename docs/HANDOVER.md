@@ -9,7 +9,7 @@
 **知衡 · 检后健康干预平台**：体检报告（含扫描件）→ 指标结构化 → 四道人工门禁 → 可溯源干预方案 + 28 天计划。
 核心约束：**AI 只出底稿，人点确认才生效；每条建议必须能指回指南条款，没有依据就拒答。**
 
-- 后端 223 个 pytest + 前端 96 个 vitest 全绿（离线可跑，SQLite + fake 模型）
+- 后端 240 个 pytest + 前端 100 个 vitest 全绿（离线可跑，SQLite + fake 模型）
 - 前端已迁移到 Vue 3 SPA（`web/`）；旧 Jinja2 页面保留在 `/legacy/*` 作回滚兜底
 - 构建校验：compileall 0 错、全包导入、alembic 迁移 22 表与 ORM 一一对应
 - 真实模型实测（qwen-plus + text-embedding-v3 + qwen-vl-ocr）：外部 15 份真实版式报告 **15/15** 可解析（含 2 份扫描件）
@@ -36,6 +36,7 @@ uvicorn app.main:app --reload --port 8000
 | `OCR_MAX_PAGES=20` / `OCR_DPI=150` / `OCR_MAX_PIXELS=4000000` | OCR 资源上限（按「待识别页数」算） |
 | `MAX_UPLOAD_MB=20` / `MAX_REPARSE_ATTEMPTS=2` | 上传体积与失败重解析次数上限 |
 | `TRUSTED_HOSTS=127.0.0.1,localhost` | Host 白名单（防 DNS rebinding） |
+| `RATE_LIMIT_*_PER_MIN` / `RATE_LIMIT_ENABLED` / `RATE_LIMIT_WINDOW_SECONDS` | 原件/打卡/复评限流（默认 30/60/60，窗口 60s；单进程内存） |
 
 ## 四、数字与口径（别记错）
 
@@ -148,3 +149,13 @@ npm run dev            # 开发：5173，/api 代理到 8000
   公共指南（`org_id=NULL`）的唯一性由 `ingest_guideline` 的应用查询保证，DB 唯一约束对 NULL 不生效。
 - 已知遗留：`X-User-Email` 可伪造（H5，SSO 是 P1）；评测是全局数据，所以只给管理员；
   平台公共指南仍只能由 seed/脚本维护（接口不允许写公共指南）。
+
+## 十三、接口限流（v0.8）
+
+- 实现：`app/core/rate_limit.py` 单进程内存滑动窗口（`deque` + `threading.Lock`，时钟可注入）；不引第三方依赖。
+- 四个端点：原件 30/min、打卡 60/min、复评 `metric-trend`/`review-diff` 共享 60/min，窗口 60s。
+- 429：`RATE_LIMITED` + `detail.retry_after_s` + `Retry-After`；检查在认证/角色之后、业务之前，所以
+  404/403 优先、429 不写审计/不写打卡/不返回复评数据；429 只记一条 warning 日志（user id/category/retry_after，无 PII）。
+- 配置：`RATE_LIMIT_ENABLED` 与四个 `RATE_LIMIT_*`；0/负数启动报错；每测试前重置限流器。
+- 前端：PDF 原件遇到 429 显示「请求太频繁」；打卡/复评直接展示后端中文 message。
+- 局限：多 worker 各自计数（限额 × 进程数）；`X-User-Email` 可伪造；分布式/按 IP 限流另立 feature。

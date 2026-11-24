@@ -9,7 +9,7 @@
 # 依赖已装在 .pylibs（不在系统里），必须带 PYTHONPATH
 $env:PYTHONPATH='C:\Users\86159\Documents\deepseek-harness\default-workspace\.pylibs'
 $py='C:\Users\86159\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe'
-cd C:\Users\86159\Documents\deepseek-harness\default-workspace\zhixing
+cd F:\DeepSeek Harness\workspace\zhixing
 
 & $py -m pytest tests -q                 # 跑测试
 & $py -m uvicorn app.main:app --port 8000 # 启服务（可选）
