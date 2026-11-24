@@ -9,7 +9,7 @@
 **知衡 · 检后健康干预平台**：体检报告（含扫描件）→ 指标结构化 → 四道人工门禁 → 可溯源干预方案 + 28 天计划。
 核心约束：**AI 只出底稿，人点确认才生效；每条建议必须能指回指南条款，没有依据就拒答。**
 
-- 后端 240 个 pytest + 前端 100 个 vitest 全绿（离线可跑，SQLite + fake 模型）
+- 后端 265 个 pytest + 前端 100 个 vitest 全绿（离线可跑，SQLite + fake 模型）
 - 前端已迁移到 Vue 3 SPA（`web/`）；旧 Jinja2 页面保留在 `/legacy/*` 作回滚兜底
 - 构建校验：compileall 0 错、全包导入、alembic 迁移 22 表与 ORM 一一对应
 - 真实模型实测（qwen-plus + text-embedding-v3 + qwen-vl-ocr）：外部 15 份真实版式报告 **15/15** 可解析（含 2 份扫描件）
@@ -37,6 +37,8 @@ uvicorn app.main:app --reload --port 8000
 | `MAX_UPLOAD_MB=20` / `MAX_REPARSE_ATTEMPTS=2` | 上传体积与失败重解析次数上限 |
 | `TRUSTED_HOSTS=127.0.0.1,localhost` | Host 白名单（防 DNS rebinding） |
 | `RATE_LIMIT_*_PER_MIN` / `RATE_LIMIT_ENABLED` / `RATE_LIMIT_WINDOW_SECONDS` | 原件/打卡/复评限流（默认 30/60/60，窗口 60s；单进程内存） |
+| `ENABLE_API_DOCS` / `APP_ENV` | `/docs`、`/redoc`、`/openapi.json` 开关；`APP_ENV=prod` 强制关闭 |
+| `HEALTH_TOKEN` | `/health/deps`、`/health/workers` 令牌；空 = 仅本机/测试客户端 |
 
 ## 四、数字与口径（别记错）
 
@@ -159,3 +161,14 @@ npm run dev            # 开发：5173，/api 代理到 8000
 - 配置：`RATE_LIMIT_ENABLED` 与四个 `RATE_LIMIT_*`；0/负数启动报错；每测试前重置限流器。
 - 前端：PDF 原件遇到 429 显示「请求太频繁」；打卡/复评直接展示后端中文 message。
 - 局限：多 worker 各自计数（限额 × 进程数）；`X-User-Email` 可伪造；分布式/按 IP 限流另立 feature。
+
+## 十四、复评审计与运维面（v0.9）
+
+- 复评两个 GET 成功后写 `review.view` 审计：`object_type="customer"`、`after.endpoint` 区分
+  `metric-trend`/`review-diff`；趋势还记**实际命中**的 `codes`/`limit`（不原样落用户输入）。404/429 不写；actor 来自当前身份。
+- `ENABLE_API_DOCS` + `APP_ENV` 控制 `/docs`/`/redoc`/`/openapi.json`；`APP_ENV=prod|production`（首尾空白忽略）强制关闭；
+  `redoc` 已加入 SPA 保留前缀，关闭时 404 不会被 index.html 兜底。
+- `/health` 公开；`/health/deps`、`/health/workers` 在 `HEALTH_TOKEN` 非空时必须带 `X-Health-Token`
+  （至少 16 字符，1–15 字符启动失败；去空白、按 bytes 做 `secrets.compare_digest`），为空时只允许 loopback/testclient/testserver。
+- 反向代理下 `request.client.host` 是代理 IP，必须配 `HEALTH_TOKEN`；不信任 `X-Forwarded-For`。
+- 未做：审计查询页/去重/保留期、docs 登录、SSO。

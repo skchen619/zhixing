@@ -14,7 +14,7 @@
 | 干预方案与计划（5 块） | 按生效修订生成、结构化 claims、强制引用、无依据拒答、28 天任务、门禁 4 签发冻结/退回 | 打卡、随访、复评、长效记忆版本 |
 | 评测与可观测（5 块） | 合成评测集（7 类难例）、四层指标、端到端引用率、外部版式巡检、成本延迟报表、ai_trace、审计日志 | 消融实验落成表、CI 回归门禁 |
 | 管理后台（Vue 3 SPA，6 页） | 工作台、报告列表/上传、报告核对（三闸门）、检索调试台、方案详情（签发/退回）、指南库；旧 Jinja2 页面在 `/legacy/*` 兜底；**三角色显隐 + 演示身份切换** | 登录（SSO）、列表分页与搜索 |
-| 工程与交付 | Alembic 22 表迁移（PG 分支含 HNSW）、SQLite 零依赖、Compose、240 pytest + 100 vitest、真模型预检 + OCR 预检（check_ocr.py）、阈值定标、原件/打卡/复评限流 | Celery worker、SSO/OAuth、等保/HIS |
+| 工程与交付 | Alembic 22 表迁移（PG 分支含 HNSW）、SQLite 零依赖、Compose、265 pytest + 100 vitest、真模型预检 + OCR 预检（check_ocr.py）、阈值定标、原件/打卡/复评限流、复评读取审计、docs 开关与 health token | Celery worker、SSO/OAuth、等保/HIS |
 
 ## 二、业务流程图
 

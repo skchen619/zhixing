@@ -1,8 +1,8 @@
 # 待办总览（TODO / 交接清单）
 
-> 更新：2026-11-24 收尾。当前基线 `4349953` / tag `v0.7.0-rbac`（接口限流完成后计划 `v0.8.0-rate-limit`），测试 **pytest 240 / vitest 100 / build 通过**。
+> 更新：2026-11-24 收尾。当前基线 `f282aa2` / tag `v0.8.0-rate-limit`（复评审计完成后计划 `v0.9.0-ops`），测试 **pytest 265 / vitest 100 / build 通过**。
 > 各阶段细节见 `docs/HANDOVER.md` 与 `.devflow/reviews/`。
-> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6) → multi-tenant-rbac(V0.7) → api-rate-limit(V0.8)
+> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6) → multi-tenant-rbac(V0.7) → api-rate-limit(V0.8) → review-audit-ops-auth(V0.9)
 
 ## 0. 已收尾：minio-storage（v0.6.0-storage）
 
@@ -20,8 +20,7 @@
   详见 README「多租户与权限矩阵」、HANDOVER 第十二节；遗留：`X-User-Email` 可伪造（SSO 仍 P1）
 - [ ] **原件水印**：PDF 预览/导出叠加「机构+操作人+时间」（安全报告 H3 预留了钩子位）
 - [x] **接口限流**（v0.8）：原件 30/min、打卡 60/min、复评两接口共享 60/min；429 + `Retry-After`，429 不写审计；单进程内存（多 worker 各自计数，分布式另立 feature）
-- [ ] **复评读取审计**：`review.view` 事件（安全报告 H1）
-- [ ] `/docs`、`/health/deps` 对外关闭或加鉴权（安全报告 H2）
+- [x] **复评读取审计**（v0.9）：两个复评 GET 成功写 `review.view`（404/429 不写）；`/docs` 等可关、health 运维面有 token/本机限制
 - [ ] 演示身份 `X-User-Email` → SSO/OAuth（安全报告 H5）
 
 ## 2. P2 前端打磨（小项）
@@ -55,8 +54,7 @@
 
 | 类别 | 项 | 出处 |
 | --- | --- | --- |
-| 安全债 | 存量接口按 id 取对象无 org 过滤 | `2026-11-22-ocr-code-review.md` / `2026-11-24-checkin-review-security.md` H4 |
-| 安全债 | 复评读取无审计（限流已做） | `2026-11-24-checkin-review-security.md` H1 |
+| 安全债 | 演示身份 `X-User-Email` 可伪造（SSO 仍 P1） | 安全报告 H5 |
 | 数据 | 同人客户历史未合并；合成 PDF 无生日时按姓名合并（演示便利） | 打卡安全报告 H3/H5 |
 | 前端 | 无 E2E；PDF.js worker 1.27MB；分页缺失 | vue-spa / original-pdf-review 审查报告 |
 | 运维 | 原件整块读内存（≤20MB）；无备份策略；`downgrade 0001` 会删打卡数据 | HANDOVER / 安全报告 |
@@ -64,7 +62,7 @@
 ## 6. 新会话启动指引
 
 1. 先读：`docs/TODO.md`（本文件）→ `.devflow/state.json` → `docs/HANDOVER.md`
-2. 当前基线：`git log -1`（应为 `96257dc` 或其后），tag 最新 `v0.6.0-storage`（v0.7 完成后补 tag）
+2. 当前基线：`git log -1`（应为 `f282aa2` 或其后），tag 最新 `v0.8.0-rate-limit`（v0.9 完成后补 tag）
 3. 验证环境：
    - `python`：`C:\Users\86159\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`
    - `PYTHONPATH`：`C:\Users\86159\Documents\deepseek-harness\default-workspace\.pylibs`

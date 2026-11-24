@@ -19,7 +19,7 @@ pip install -e ".[dev]"
 
 python -m uvicorn app.main:app --reload --port 8000
 # 管理后台：http://127.0.0.1:8000/
-# API 文档：http://127.0.0.1:8000/docs
+# API 文档：http://127.0.0.1:8000/docs（APP_ENV=prod 时自动关闭）
 ```
 
 ```bash
@@ -33,9 +33,9 @@ uvicorn app.main:app --reload --port 8000
 
 | 接口 | 作用 |
 | --- | --- |
-| `GET /health` | 存活 |
-| `GET /health/deps` | 数据库 / 存储 / 模型 / 任务模式 |
-| `GET /health/workers` | job 状态分布 + 模型调用成本与延迟 |
+| `GET /health` | 存活（公开） |
+| `GET /health/deps` | 数据库 / 存储 / 模型 / 任务模式（需本机或 `X-Health-Token`） |
+| `GET /health/workers` | job 状态分布 + 模型调用成本与延迟（需本机或 `X-Health-Token`） |
 
 ## 接真实模型（3 步，约 15 分钟）
 
@@ -84,7 +84,7 @@ python scripts/eval_citation.py --dataset data/eval/base --limit 5  # 端到端�
 python scripts/eval_external.py  # 外部版式巡检（默认跑课程包 15 份别的报告，验证不是只认自家格式）
 python scripts/cost_report.py    # 成本/延迟报表（按任务类型聚合 ai_trace）
 python scripts/smoke_e2e.py      # 一条命令跑通「上传→门禁→检索→方案→签发→评测」
-pytest -q                        # 后端测试（240 个，离线可跑）
+pytest -q                        # 后端测试（265 个，离线可跑）
 cd web && npm test               # 前端测试（100 个，vitest）
 ```
 
@@ -170,7 +170,7 @@ templates/     Jinja2 模板（base + 6 个页面）
 static/       样式与原生 JS（app.css 一套变量主题 + 5 个页面脚本）
 alembic/       迁移脚本
 scripts/       引导、造数据、跑评测、预检、成本报表
-tests/         pytest（240 个，全部离线可跑）
+tests/         pytest（265 个，全部离线可跑）
 docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUCT_MAP.md（功能图）/ HANDOVER.md（交接摘要）
 ```
 
@@ -312,3 +312,14 @@ python scripts/migrate_storage_to_s3.py --apply --verify
   `RATE_LIMIT_WINDOW_SECONDS`；0/负数启动报错。前端 PDF 原件 429 显示中文提示。
 - 局限：计数在进程内，多 worker/多实例各自计数，总限额 = 单进程限额 × 进程数；需要全局一致时另做 Redis 限流。
   `X-User-Email` 可伪造，限流只防同一合法身份被脚本放大，不是抗攻击边界。
+
+## 复评审计与运维面（v0.9）
+
+- **复评读取审计**：`GET /api/v1/customers/{id}/metric-trend` 与 `/review-diff` 成功后各写一条
+  `audit_log(action="review.view", object_type="customer", object_id=customer_id)`，`after.endpoint` 区分端点；
+  `metric-trend` 还记**实际命中**的 `codes`/`limit`（不原样落用户输入）。404、429 不写；actor 来自当前身份，不是默认管理员。
+- **API 文档开关**：`ENABLE_API_DOCS`（默认 true）+ `APP_ENV`；`APP_ENV=prod`/`production` 强制关闭
+  `/docs`、`/redoc`、`/openapi.json` 均 404（`redoc` 已加入 SPA 保留前缀，不会被兜底成 index.html）。
+- **health 运维面**：`/health` 公开；`/health/deps`、`/health/workers` 在 `HEALTH_TOKEN` 非空时必须带
+  `X-Health-Token`（至少 16 字符，1–15 字符会启动失败；首尾空白去除；恒定时间比较），为空时仅允许本机与测试客户端。
+  反向代理部署请配 token（不信任 `X-Forwarded-For`）。
