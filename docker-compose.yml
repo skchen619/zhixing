@@ -32,9 +32,11 @@ services:
     profiles: ["storage"]
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: zhixing
-      MINIO_ROOT_PASSWORD: zhixing123
-    ports: ["9000:9000", "9001:9001"]
+      # 仅本地演示默认值；生产务必改成强密码，并给应用单独建只访问单桶的账号
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-zhixing}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-changeme-local-only}
+    # 只绑本机：MinIO 里是健康档案原件，不能对局域网暴露
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: ["miniodata:/data"]
 
 volumes:

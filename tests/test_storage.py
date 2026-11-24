@@ -78,3 +78,7 @@ def test_health_endpoint_reports_storage_health(monkeypatch, client):
 
     assert response.status_code == 200
     assert response.json()["checks"]["storage"] == "error: boom"
+
+def test_tests_force_local_storage_provider():
+    """.env 切成 s3 后测试也不能打真对象存储：conftest 固定 STORAGE_PROVIDER=local。"""
+    assert settings.storage_provider == "local"

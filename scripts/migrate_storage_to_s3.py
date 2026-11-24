@@ -20,6 +20,14 @@ from app.core.config import settings  # noqa: E402
 from app.core.storage_s3 import S3Storage
 
 
+# 与 LocalStorage/S3Storage 完全一致的 key 规则：{prefix}/{sha[:2]}/{sha}{suffix}
+# 与业务 key 生成规则一致：前缀/sha2/64位sha + 扩展名（扩展名可能是中文/混合，如「报告.扫描版」）
+# 不允许 ".." 或路径分隔符：迁移脚本写进桶的东西必须先证明是合法对象
+KEY_RE = __import__("re").compile(
+    r"^(reports|rawtext)/[0-9a-f]{2}/[0-9a-f]{64}(\.[^/\\\.\.]+)?$"
+)
+
+
 def iter_local_objects(root: Path) -> list[tuple[str, Path]]:
     """本地目录里所有对象（key 用相对路径，与 LocalStorage 的 key 规则一致）。"""
     if not root.exists():
@@ -31,6 +39,11 @@ def iter_local_objects(root: Path) -> list[tuple[str, Path]]:
     return objects
 
 
+def validate_objects(objects: list[tuple[str, Path]]) -> list[tuple[str, Path]]:
+    """先全量校验 key，避免把 .env / dev.db 这类杂项传进桶后才失败（会污染桶且难清理）。"""
+    return [(key, path) for key, path in objects if not KEY_RE.match(key)]
+
+
 def migrate(
     local_root: Path,
     backend: Any,
@@ -38,25 +51,41 @@ def migrate(
     dry_run: bool = True,
     verify: bool = False,
 ) -> dict[str, int]:
-    stats = {"total": 0, "uploaded": 0, "skipped": 0, "verified": 0, "failed": 0}
-    for key, path in iter_local_objects(local_root):
-        stats["total"] += 1
-        if dry_run:
-            continue
+    stats = {"total": 0, "uploaded": 0, "skipped": 0, "verified": 0, "failed": 0, "invalid": 0}
+    objects = iter_local_objects(local_root)
+    stats["total"] = len(objects)
+    bad = validate_objects(objects)
+    if bad:
+        stats["invalid"] = len(bad)
+        for key, _path in bad:
+            print(f"[migrate] 不是合法的存储对象（key 规则不匹配）：{key!r}", file=sys.stderr)
+        print("[migrate] 目录里混入了非存储文件，已中止（不会上传任何对象）", file=sys.stderr)
+        return stats
+    if dry_run:
+        return stats
+    if hasattr(backend, "ensure_bucket"):
+        backend.ensure_bucket()
+    for key, path in objects:
         try:
             data = path.read_bytes()
             if backend.exists(key):
                 stats["skipped"] += 1
-                if verify:
-                    stats["verified"] += int(backend.read_bytes(key) == data)
+                if verify and backend.read_bytes(key) != data:
+                    stats["failed"] += 1
+                    print(f"[migrate] 校验失败（目标已存在但内容不一致）：{key}", file=sys.stderr)
+                elif verify:
+                    stats["verified"] += 1
                 continue
             # save_bytes 会用同样的 sha256 规则生成 key；这里用原 key 里的文件名保留扩展名
             saved_key = backend.save_bytes(data, prefix=key.split("/")[0], filename=Path(key).name)
             if saved_key != key:  # pragma: no cover - key 规则不一致属于代码 bug，迁移时必须炸出来
                 raise RuntimeError(f"迁移 key 不一致：本地 {key} → 目标 {saved_key}")
             stats["uploaded"] += 1
-            if verify:
-                stats["verified"] += int(backend.read_bytes(saved_key) == data)
+            if verify and backend.read_bytes(saved_key) != data:
+                stats["failed"] += 1
+                print(f"[migrate] 校验失败：{key}", file=sys.stderr)
+            elif verify:
+                stats["verified"] += 1
         except Exception as exc:  # noqa: BLE001 - 单个对象失败不中断整体迁移
             stats["failed"] += 1
             print(f"[migrate] 失败 {key}: {type(exc).__name__}", file=sys.stderr)
@@ -75,6 +104,8 @@ def main(argv: list[str] | None = None) -> int:
     mode = "dry-run" if not args.apply else "apply"
     print(f"[migrate] {mode} local={args.local_dir} bucket={settings.s3_bucket}")
     print(f"[migrate] {stats}")
+    if stats["invalid"]:
+        return 2
     if stats["failed"]:
         print("[migrate] 存在失败对象，先修复再切换 provider", file=sys.stderr)
         return 1

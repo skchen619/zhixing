@@ -19,6 +19,8 @@ os.environ["DATABASE_URL"] = "sqlite:///./var/test.db"
 os.environ["LLM_PROVIDER"] = "fake"
 os.environ["TASK_MODE"] = "inline"
 os.environ["STORAGE_DIR"] = "./var/test-storage"
+# .env 切到 s3 后不能让测试去打真实对象存储：测试永远用本地后端
+os.environ["STORAGE_PROVIDER"] = "local"
 
 import pytest  # noqa: E402
 

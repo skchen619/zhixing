@@ -4,6 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -53,11 +54,14 @@ class Settings(BaseSettings):
     storage_provider: str = "local"
     storage_dir: Path = Path("./var/storage")
     s3_endpoint_url: str = ""
-    s3_access_key: str = ""
-    s3_secret_key: str = ""
+    # 凭据不进 repr/日志（文档/错误里只出现"未配置"，不出现值）
+    s3_access_key: str = Field(default="", repr=False)
+    s3_secret_key: str = Field(default="", repr=False)
     s3_bucket: str = "zhixing"
     s3_region: str = "us-east-1"
-    s3_secure: bool = False
+    s3_secure: bool = True  # 仅 AWS 默认端点模式生效；MinIO 由 endpoint scheme 决定 TLS
+    # 显式允许"不配 endpoint 就当 AWS S3 默认端点"（否则 provider=s3 却没 endpoint 直接报错，避免静默连 AWS）
+    s3_allow_aws_default: bool = False
 
     # 检索 / 引用校验
     retrieval_top_k: int = 5

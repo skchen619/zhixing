@@ -9,7 +9,7 @@
 **知衡 · 检后健康干预平台**：体检报告（含扫描件）→ 指标结构化 → 四道人工门禁 → 可溯源干预方案 + 28 天计划。
 核心约束：**AI 只出底稿，人点确认才生效；每条建议必须能指回指南条款，没有依据就拒答。**
 
-- 后端 146 个 pytest + 前端 78 个 vitest 全绿（离线可跑，SQLite + fake 模型）
+- 后端 177 个 pytest + 前端 79 个 vitest 全绿（离线可跑，SQLite + fake 模型）
 - 前端已迁移到 Vue 3 SPA（`web/`）；旧 Jinja2 页面保留在 `/legacy/*` 作回滚兜底
 - 构建校验：compileall 0 错、全包导入、alembic 迁移 22 表与 ORM 一一对应
 - 真实模型实测（qwen-plus + text-embedding-v3 + qwen-vl-ocr）：外部 15 份真实版式报告 **15/15** 可解析（含 2 份扫描件）
@@ -71,7 +71,7 @@ uvicorn app.main:app --reload --port 8000
 cd web
 npm install            # 首次
 npm run build          # 产出 web/dist；FastAPI 自动托管 / 与 /assets（构建产物不入库）
-npm test               # vitest（78 例）
+npm test               # vitest（79 例）
 npm run dev            # 开发：5173，/api 代理到 8000
 ```
 
@@ -119,7 +119,7 @@ npm run dev            # 开发：5173，/api 代理到 8000
 - `STORAGE_PROVIDER=local`（默认）| `s3`；`get_storage()` 工厂按配置返回，业务层零改动；
 - 协议：`save_bytes / read_bytes / exists / delete / health`；key 规则两种后端一致；
 - S3 后端延迟导入 boto3（`pip install ".[s3]"`），离线环境不需要；
-- 迁移脚本 `scripts/migrate_storage_to_s3.py`：默认 dry-run，`--apply` 才上传，`--verify` 读回校验；
+- 迁移脚本 `scripts/migrate_storage_to_s3.py`：默认 dry-run，`--apply` 才上传，`--verify` 读回校验；先全量校验 key（混入 `.env` 等杂项直接中止，不上传任何对象）；自动建私有桶；
   **不删本地文件**，可重复跑（已存在跳过）；
 - 安全：私有桶、服务端读取、不生成预签名 URL；`S3_*` 只从环境读取，不进日志；
 - 回滚：切回 `STORAGE_PROVIDER=local` 即可（迁移期间本地文件保留）；

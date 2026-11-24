@@ -84,7 +84,7 @@ python scripts/eval_citation.py --dataset data/eval/base --limit 5  # 端到端�
 python scripts/eval_external.py  # 外部版式巡检（默认跑课程包 15 份别的报告，验证不是只认自家格式）
 python scripts/cost_report.py    # 成本/延迟报表（按任务类型聚合 ai_trace）
 python scripts/smoke_e2e.py      # 一条命令跑通「上传→门禁→检索→方案→签发→评测」
-pytest -q                        # 后端测试（146 个，离线可跑）
+pytest -q                        # 后端测试（177 个，离线可跑）
 cd web && npm test               # 前端测试（78 个，vitest）
 ```
 
@@ -170,7 +170,7 @@ templates/     Jinja2 模板（base + 6 个页面）
 static/       样式与原生 JS（app.css 一套变量主题 + 5 个页面脚本）
 alembic/       迁移脚本
 scripts/       引导、造数据、跑评测、预检、成本报表
-tests/         pytest（146 个，全部离线可跑）
+tests/         pytest（177 个，全部离线可跑）
 docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUCT_MAP.md（功能图）/ HANDOVER.md（交接摘要）
 ```
 
@@ -265,6 +265,6 @@ python scripts/migrate_storage_to_s3.py --apply --verify
 #    .env: STORAGE_PROVIDER=s3 + S3_ENDPOINT_URL/S3_ACCESS_KEY/S3_SECRET_KEY/S3_BUCKET
 ```
 
-- 两种后端 key 规则一致（`{prefix}/{sha[:2]}/{sha}{ext}`），迁移是 1:1 上传；
+- 两种后端 key 规则一致（`{prefix}/{sha[:2]}/{sha}{ext}`），迁移是 1:1 上传；迁移脚本会自动建桶（私有，不设公开策略）；\n- `S3_ENDPOINT_URL` 必填：漏配会直接报错而不是静默回落 AWS；确实要连 AWS 默认端点需 `S3_ALLOW_AWS_DEFAULT=true`；
 - 桶必须**私有**：业务不生成预签名 URL，原件仍走 `GET /reports/{id}/original`（org 校验 + 审计）；
 - `downgrade` 不影响对象存储；切回 `local` 时旧本地文件仍在（迁移脚本不删本地）。

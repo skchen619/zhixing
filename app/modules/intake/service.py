@@ -748,8 +748,14 @@ def open_original(db: Session, report_id: str, *, org_id: str | None = None,
         raise AppError(ErrorCode.NOT_FOUND, f"报告不存在: {report_id}", 404)
     try:
         data = get_storage().read_bytes(report.file_key)
-    except Exception as exc:  # noqa: BLE001 - 文件缺失/损坏都按 404 处理，不暴露路径
+    except FileNotFoundError as exc:
         raise AppError(ErrorCode.NOT_FOUND, "原件不存在或已丢失，请重新上传", 404) from exc
+    except Exception as exc:  # noqa: BLE001 - 对象存储 403/网络错误不能谎报成"原件丢失"
+        raise AppError(
+            ErrorCode.STORAGE_UNAVAILABLE,
+            "原件存储暂时不可用，请稍后重试或联系管理员",
+            503,
+        ) from exc
     log_audit(
         db,
         org_id=report.org_id,

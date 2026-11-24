@@ -153,3 +153,18 @@ def test_original_cross_org_is_audited_as_denied(client, db, org_id):
     ).all()
     assert denied, "越权查看尝试必须留审计（security event）"
     assert denied[-1].object_id == report.id
+def test_original_storage_error_is_503_not_missing_404(client, db, org_id, monkeypatch):
+    """对象存储 403/网络错误不能谎报成「原件丢失」；应返回 503 STORAGE_UNAVAILABLE。"""
+    from app.modules.intake import service as intake
+
+    report = _make_report_with_file(db, org_id, suffix="orig-storage-error")
+
+    def boom(_key: str) -> bytes:
+        raise RuntimeError("S3 AccessDenied")
+
+    monkeypatch.setattr(intake.get_storage(), "read_bytes", boom)
+
+    response = client.get(f"/api/v1/intake/reports/{report.id}/original")
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "STORAGE_UNAVAILABLE"
