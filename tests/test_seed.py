@@ -33,6 +33,19 @@ def seed_db():
     engine.dispose()
 
 
+def test_seed_demo_guideline_is_scoped_per_org(seed_db):
+    """两个机构各有一份同名示例指南时，seed 不能把第二家直接跳到第一家的行。"""
+    first = seed_demo_guideline(seed_db, "org_seed_a")
+    seed_db.commit()
+    second = seed_demo_guideline(seed_db, "org_seed_b")
+    seed_db.commit()
+
+    assert first is not None and second is not None
+    assert first.id != second.id
+    assert first.org_id == "org_seed_a"
+    assert second.org_id == "org_seed_b"
+
+
 def test_metric_defs_catalog_shape():
     assert len(METRIC_DEFS) == 24, "指标字典必须是 24 项"
     assert len({item["code"] for item in METRIC_DEFS}) == 24, "code 必须唯一（它是跨模块引用的主键）"

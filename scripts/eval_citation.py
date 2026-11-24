@@ -39,7 +39,7 @@ def main() -> int:
     bootstrap_all()
     with SessionLocal() as db:
         seed_metric_dict(db)
-        org = db.scalar(select(Org))
+        org = db.scalar(select(Org).where(Org.slug == "demo"))
         assert org is not None, "演示机构未初始化"
         seed_demo_guideline(db, org.id)
         db.commit()
@@ -70,7 +70,7 @@ def main() -> int:
                 report_date=None,
             )
             db.commit()
-            detail = intake.get_report_detail(db, report.id)
+            detail = intake.get_report_detail(db, report.id, org_id=org_id)
             metrics = detail["current_revision"]["metrics"]
             if not metrics:
                 rows.append({"case": pdf_path.stem, "claims": 0, "note": "抽取为空，跳过"})
@@ -81,14 +81,14 @@ def main() -> int:
             if already_effective:
                 revision_id = str(already_effective)
             else:
-                intake.confirm_basic(db, report.id, actor_id="eval", patch={})
+                intake.confirm_basic(db, report.id, org_id=org_id, actor_id="eval", patch={})
                 db.commit()
                 intake.review_metrics(
-                    db, report.id, actor_id="eval",
+                    db, report.id, org_id=org_id, actor_id="eval",
                     items=[{"metric_code": m["metric_code"], "action": "adopted"} for m in metrics],
                 )
                 db.commit()
-                revision = intake.confirm_effective(db, report.id, actor_id="eval")
+                revision = intake.confirm_effective(db, report.id, org_id=org_id, actor_id="eval")
                 db.commit()
                 revision_id = revision.id
 

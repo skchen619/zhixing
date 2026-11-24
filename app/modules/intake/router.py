@@ -11,9 +11,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_demo_user
+from app.api.deps import get_db, get_demo_user, require_role
 from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
+from app.core.roles import ROLE_ADMIN, ROLE_CONSULTANT
 from app.models.domain import User
 from app.modules.intake import service
 from app.modules.intake.schemas import (
@@ -33,7 +34,7 @@ def create_report(
     report_date: str | None = Form(default=None, description="体检日期（不传则由抽取结果推断）"),
     source_system: str = Form(default="upload"),
     db: Session = Depends(get_db),
-    user: User = Depends(get_demo_user),
+    user: User = Depends(require_role(ROLE_CONSULTANT, ROLE_ADMIN)),
 ) -> dict[str, Any]:
     # 边读边限流：不设限时一个超大 upload 就能把进程内存打满（DoS）。
     # 注意 Content-Length 不可信，必须按实际读到的字节数计（见 _read_limited）。
@@ -48,7 +49,7 @@ def create_report(
         source_system=source_system,
     )
     # 重新读一次详情，让前端在同一个响应里拿到 job/stage 进度（inline 模式下已经跑完）
-    detail = service.get_report_detail(db, report.id)
+    detail = service.get_report_detail(db, report.id, org_id=user.org_id)
     return {
         "report_id": report.id,
         "customer_id": report.customer_id,
@@ -65,7 +66,7 @@ def get_report(
     db: Session = Depends(get_db),
     user: User = Depends(get_demo_user),
 ) -> dict[str, Any]:
-    return service.get_report_detail(db, report_id)
+    return service.get_report_detail(db, report_id, org_id=user.org_id)
 
 
 @router.post("/reports/{report_id}/confirm-basic", response_model=ReportDetail,
@@ -74,15 +75,15 @@ def confirm_basic(
     report_id: str,
     body: BasicConfirmRequest,
     db: Session = Depends(get_db),
-    user: User = Depends(get_demo_user),
+    user: User = Depends(require_role(ROLE_CONSULTANT, ROLE_ADMIN)),
 ) -> dict[str, Any]:
     patch = {
         key: value
         for key, value in body.model_dump(exclude_none=True).items()
         if key in service.ALLOWED_BASIC_PATCH
     }
-    service.confirm_basic(db, report_id, actor_id=user.id, patch=patch)
-    return service.get_report_detail(db, report_id)
+    service.confirm_basic(db, report_id, org_id=user.org_id, actor_id=user.id, patch=patch)
+    return service.get_report_detail(db, report_id, org_id=user.org_id)
 
 
 @router.put("/reports/{report_id}/metrics", response_model=ReportDetail,
@@ -91,11 +92,11 @@ def review_metrics(
     report_id: str,
     body: MetricReviewRequest,
     db: Session = Depends(get_db),
-    user: User = Depends(get_demo_user),
+    user: User = Depends(require_role(ROLE_CONSULTANT, ROLE_ADMIN)),
 ) -> dict[str, Any]:
-    service.review_metrics(db, report_id, actor_id=user.id,
+    service.review_metrics(db, report_id, org_id=user.org_id, actor_id=user.id,
                            items=[item.model_dump() for item in body.items])
-    return service.get_report_detail(db, report_id)
+    return service.get_report_detail(db, report_id, org_id=user.org_id)
 
 
 @router.post("/reports/{report_id}/confirm-effective", response_model=ReportDetail,
@@ -103,10 +104,10 @@ def review_metrics(
 def confirm_effective(
     report_id: str,
     db: Session = Depends(get_db),
-    user: User = Depends(get_demo_user),
+    user: User = Depends(require_role(ROLE_CONSULTANT, ROLE_ADMIN)),
 ) -> dict[str, Any]:
-    service.confirm_effective(db, report_id, actor_id=user.id)
-    return service.get_report_detail(db, report_id)
+    service.confirm_effective(db, report_id, org_id=user.org_id, actor_id=user.id)
+    return service.get_report_detail(db, report_id, org_id=user.org_id)
 
 
 @router.get("/reports", summary="报告列表（SPA 表格用，按创建时间倒序）")
@@ -143,7 +144,7 @@ def get_original(
 def reparse_report(
     report_id: str,
     db: Session = Depends(get_db),
-    user: User = Depends(get_demo_user),
+    user: User = Depends(require_role(ROLE_CONSULTANT, ROLE_ADMIN)),
 ) -> dict[str, Any]:
     return service.reparse_report(db, report_id, org_id=user.org_id, actor_id=user.id)
 

@@ -104,3 +104,76 @@ def test_plan_page_shows_refusal_or_claims(client):
     response = client.get("/legacy/plans")
     assert response.status_code == 200
     assert "干预方案" in response.text
+
+
+# --------------------------------------------------------------------------- #
+# T4：旧版页面也必须按机构收口（/legacy 是回滚兜底，不是越权后门）
+# --------------------------------------------------------------------------- #
+def test_legacy_dashboard_hides_other_org_reports(client, db, org_id):
+    from app.models.domain import Customer
+    from factories import make_org, make_report
+
+    other = make_org(db)
+    report, _revision = make_report(db, other.id)
+    customer = db.get(Customer, report.customer_id)
+
+    body = client.get("/legacy/").text
+
+    assert customer.name not in body, "工作台最近报告混入了别家机构的数据"
+    assert report.id not in body
+
+
+def test_legacy_search_shows_own_org_guidelines(client, db, org_id):
+    from factories import make_guideline
+
+    guideline = make_guideline(db, org_id=org_id)
+
+    body = client.get("/legacy/search").text
+
+    assert guideline.title in body, "检索调试台不应漏掉本机构私有指南"
+
+
+def test_legacy_pages_reject_inactive_demo_identity(client, db, org_id, monkeypatch):
+    import uuid
+
+    from app.core.config import settings
+    from app.models.domain import User
+
+    user = User(
+        org_id=org_id,
+        email=f"inactive-demo-{uuid.uuid4().hex[:8]}@example.com",
+        name="停用的演示管理员",
+        role="admin",
+        is_active=False,
+    )
+    db.add(user)
+    db.commit()
+    monkeypatch.setattr(settings, "demo_user_email", user.email)
+
+    response = client.get("/legacy/")
+
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["code"] == "PERMISSION_DENIED"
+
+
+def test_legacy_detail_pages_reject_inactive_demo_identity(client, db, org_id, monkeypatch):
+    import uuid
+
+    from app.core.config import settings
+    from app.models.domain import User
+
+    user = User(
+        org_id=org_id,
+        email=f"inactive-detail-{uuid.uuid4().hex[:8]}@example.com",
+        name="停用的演示管理员",
+        role="admin",
+        is_active=False,
+    )
+    db.add(user)
+    db.commit()
+    monkeypatch.setattr(settings, "demo_user_email", user.email)
+
+    for path in ("/legacy/reports/rep_missing", "/legacy/plans/pln_missing"):
+        response = client.get(path)
+        assert response.status_code == 403, f"{path}: {response.status_code} {response.text}"
+        assert response.json()["detail"]["code"] == "PERMISSION_DENIED"

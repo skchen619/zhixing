@@ -11,7 +11,8 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_demo_user, get_org_id
+from app.api.deps import get_db, get_demo_user, get_org_id, require_role
+from app.core.roles import ROLE_ADMIN, ROLE_CONSULTANT, ROLE_REVIEWER
 from app.models.domain import User
 from app.modules.plan import checkin, generator, policy, service
 
@@ -45,7 +46,7 @@ def list_plans(
 def generate(
     payload: GenerateIn,
     db: Session = Depends(get_db),
-    user: User = Depends(get_demo_user),
+    user: User = Depends(require_role(ROLE_CONSULTANT, ROLE_ADMIN)),
 ) -> dict:
     plan = generator.generate_plan(
         db,
@@ -53,7 +54,7 @@ def generate(
         revision_id=payload.revision_id,
         start_date=payload.start_date,
     )
-    return service.get_plan(db, plan.id)
+    return service.get_plan(db, plan.id, org_id=user.org_id)
 
 
 @router.get("/answerability", summary="回答准入：政策闸门 + 证据闸门（问答/Agent 复用同一判定）")
@@ -69,8 +70,9 @@ def answerability(
 
 
 @router.get("/{plan_id}", summary="方案详情：claims 引用状态 + 28 天任务")
-def get_plan(plan_id: str, db: Session = Depends(get_db)) -> dict:
-    return service.get_plan(db, plan_id)
+def get_plan(plan_id: str, db: Session = Depends(get_db),
+             user: User = Depends(get_demo_user)) -> dict:
+    return service.get_plan(db, plan_id, org_id=user.org_id)
 
 
 @router.post("/{plan_id}/approve", summary="门禁 4：人工签发并冻结快照")
@@ -78,12 +80,12 @@ def approve(
     plan_id: str,
     payload: ApproveIn | None = None,
     db: Session = Depends(get_db),
-    user: User = Depends(get_demo_user),
+    user: User = Depends(require_role(ROLE_REVIEWER, ROLE_ADMIN)),
 ) -> dict:
     plan = service.approve_plan(
-        db, plan_id, actor_id=user.id, note=(payload.note if payload else "")
+        db, plan_id, org_id=user.org_id, actor_id=user.id, note=(payload.note if payload else "")
     )
-    return service.get_plan(db, plan.id)
+    return service.get_plan(db, plan.id, org_id=user.org_id)
 
 
 class CheckinIn(BaseModel):
@@ -107,7 +109,7 @@ def upsert_checkin(
     task_id: str,
     payload: CheckinIn,
     db: Session = Depends(get_db),
-    user: User = Depends(get_demo_user),
+    user: User = Depends(require_role(ROLE_CONSULTANT, ROLE_ADMIN)),
 ) -> dict:
     return checkin.upsert_checkin(
         db, plan_id, task_id,
@@ -121,8 +123,9 @@ def reject(
     payload: RejectIn,
     plan_id: str,
     db: Session = Depends(get_db),
-    user: User = Depends(get_demo_user),
+    user: User = Depends(require_role(ROLE_REVIEWER, ROLE_ADMIN)),
 ) -> dict:
-    plan = service.reject_plan(db, plan_id, actor_id=user.id, reason=payload.reason)
-    return service.get_plan(db, plan.id)
+    plan = service.reject_plan(db, plan_id, org_id=user.org_id, actor_id=user.id,
+                               reason=payload.reason)
+    return service.get_plan(db, plan.id, org_id=user.org_id)
 

@@ -120,7 +120,7 @@ def test_reparse_failed_report_runs_pipeline(db, org_id, monkeypatch):
     report = _failed_report_with_job(db, org_id, jpeg_pdf, error_code=ErrorCode.EXTRACTION_FAILED)
     _ = monkeypatch  # 让真实解析链路跑（rules 抽 8 项，fake LLM 兜底）
 
-    detail = intake.reparse_report(db, report.id)
+    detail = intake.reparse_report(db, report.id, org_id=org_id)
     assert detail["report"]["status"] in ("extracted", "parsed")
     assert len(detail["current_revision"]["metrics"]) >= 5
 
@@ -130,7 +130,7 @@ def test_reparse_rejects_non_retryable_error(db, org_id):
 
     report = _failed_report_with_job(db, org_id, _good_pdf(), error_code="SOMETHING_ELSE")
     with pytest.raises(AppError) as excinfo:
-        intake.reparse_report(db, report.id)
+        intake.reparse_report(db, report.id, org_id=org_id)
     assert excinfo.value.code == ErrorCode.INVALID_STATE
 
 
@@ -147,7 +147,7 @@ def test_reparse_hits_attempt_cap(db, org_id):
     db.commit()
 
     with pytest.raises(AppError) as excinfo:
-        intake.reparse_report(db, report.id)
+        intake.reparse_report(db, report.id, org_id=org_id)
     assert excinfo.value.code == ErrorCode.INVALID_STATE
 
 
@@ -238,7 +238,7 @@ def test_report_detail_includes_created_at(db, org_id):
         data=_good_pdf(), report_date=None,
     )
     db.commit()
-    detail = intake.get_report_detail(db, report.id)
+    detail = intake.get_report_detail(db, report.id, org_id=org_id)
     assert detail["report"]["created_at"], "报告详情缺少 created_at"
     assert detail["report"]["received_at"]
 

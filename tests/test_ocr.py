@@ -217,7 +217,7 @@ def test_scanned_upload_runs_ocr_stage_and_traces(db, org_id, monkeypatch):
     assert report.status == "extracted"
     from app.modules.intake import service as intake_service
 
-    detail = intake_service.get_report_detail(db, report.id)
+    detail = intake_service.get_report_detail(db, report.id, org_id=org_id)
     assert len(detail["current_revision"]["metrics"]) >= 5
     traces = db.scalars(select(AiTrace).where(AiTrace.task_type == "ocr_page", AiTrace.related_id == report.id)).all()
     assert len(traces) == 1, "每页 OCR 都要落一条 ai_trace"
@@ -241,7 +241,7 @@ def test_text_upload_skips_ocr_stage_without_trace(db, org_id, monkeypatch):
     assert db.scalars(select(AiTrace).where(AiTrace.task_type == "ocr_page", AiTrace.related_id == report.id)).all() == []
     from app.modules.intake import service as intake_service
 
-    detail = intake_service.get_report_detail(db, report.id)
+    detail = intake_service.get_report_detail(db, report.id, org_id=org_id)
     assert len(detail["current_revision"]["metrics"]) >= 5
 
 # --------------------------------------------------------------------------- #
@@ -254,15 +254,16 @@ def test_scanned_report_can_reach_effective(db, org_id, monkeypatch):
     monkeypatch.setattr(pipeline, "get_ocr", lambda: FakeOCR([REPORT_TEXT]))
     report, _job, _created = _upload(db, org_id, image_only_pdf(unique_text()))
 
-    service.confirm_basic(db, report.id, actor_id="usr_test", patch={"name": "林知远", "gender": "male"})
+    service.confirm_basic(db, report.id, org_id=org_id, actor_id="usr_test",
+                          patch={"name": "林知远", "gender": "male"})
     db.commit()
-    detail = service.get_report_detail(db, report.id)
+    detail = service.get_report_detail(db, report.id, org_id=org_id)
     service.review_metrics(
-        db, report.id, actor_id="usr_test",
+        db, report.id, org_id=org_id, actor_id="usr_test",
         items=[{"metric_code": m["metric_code"], "action": "adopted"} for m in detail["current_revision"]["metrics"]],
     )
     db.commit()
-    service.confirm_effective(db, report.id, actor_id="usr_test")
+    service.confirm_effective(db, report.id, org_id=org_id, actor_id="usr_test")
     db.commit()
 
     db.refresh(report)

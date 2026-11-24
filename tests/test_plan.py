@@ -204,7 +204,7 @@ def test_generate_plan_refuses_when_retrieval_score_below_threshold(db, org_id, 
 
     # 拒答草稿也不能签发：签发等于放行「无依据建议」
     with pytest.raises(AppError) as exc_info:
-        service.approve_plan(db, plan.id, actor_id="usr_test")
+        service.approve_plan(db, plan.id, org_id=org_id, actor_id="usr_test")
     assert exc_info.value.code == ErrorCode.INVALID_STATE
     assert exc_info.value.status_code == 400
 
@@ -267,7 +267,8 @@ def test_generate_plan_with_evidence_writes_claims_and_28_days_tasks(db, org_id,
 def test_approve_plan_freezes_snapshot_and_blocks_double_approve(db, org_id, monkeypatch):
     plan, _revision = _generate(db, org_id, monkeypatch)
 
-    approved = service.approve_plan(db, plan.id, actor_id="usr_approver", note="已人工核对")
+    approved = service.approve_plan(db, plan.id, org_id=org_id, actor_id="usr_approver",
+                                    note="已人工核对")
 
     assert approved.status == PLAN_APPROVED
     assert approved.approved_by == "usr_approver"
@@ -294,7 +295,7 @@ def test_approve_plan_freezes_snapshot_and_blocks_double_approve(db, org_id, mon
     assert audit_rows, "签发必须留审计日志"
 
     with pytest.raises(AppError) as exc_info:
-        service.approve_plan(db, plan.id, actor_id="usr_approver")
+        service.approve_plan(db, plan.id, org_id=org_id, actor_id="usr_approver")
     assert exc_info.value.code == ErrorCode.INVALID_STATE
     assert exc_info.value.status_code == 400
 
@@ -313,7 +314,7 @@ def test_approve_plan_rejects_when_no_verified_claim(db, org_id):
     db.commit()
 
     with pytest.raises(AppError) as exc_info:
-        service.approve_plan(db, plan.id, actor_id="usr_x")
+        service.approve_plan(db, plan.id, org_id=org_id, actor_id="usr_x")
     assert exc_info.value.code == ErrorCode.INVALID_STATE
     assert exc_info.value.status_code == 400
 
@@ -329,11 +330,11 @@ def test_approve_plan_second_signer_is_rejected(db, org_id, monkeypatch):
         plan_b = session_b.get(Plan, plan.id)
         assert plan_a.status == PLAN_DRAFT and plan_b.status == PLAN_DRAFT
 
-        service.approve_plan(session_b, plan_b.id, actor_id="usr_b")
+        service.approve_plan(session_b, plan_b.id, org_id=org_id, actor_id="usr_b")
         session_b.commit()
 
         with pytest.raises(AppError) as exc_info:
-            service.approve_plan(session_a, plan_a.id, actor_id="usr_a")
+            service.approve_plan(session_a, plan_a.id, org_id=org_id, actor_id="usr_a")
         assert exc_info.value.code == ErrorCode.INVALID_STATE
     finally:
         session_a.close()
@@ -344,10 +345,10 @@ def test_reject_plan_marks_superseded_and_keeps_reason(db, org_id, monkeypatch):
     plan, _revision = _generate(db, org_id, monkeypatch)
     reason = "运动强度需要与康复科确认后再签发"
 
-    rejected = service.reject_plan(db, plan.id, actor_id="usr_reviewer", reason=reason)
+    rejected = service.reject_plan(db, plan.id, org_id=org_id, actor_id="usr_reviewer", reason=reason)
 
     assert rejected.status == PLAN_SUPERSEDED
-    detail = service.get_plan(db, plan.id)
+    detail = service.get_plan(db, plan.id, org_id=org_id)
     assert detail["status"] == PLAN_SUPERSEDED
     assert detail["snapshot_json"]["rejects"][0]["reason"] == reason
     assert detail["snapshot_json"]["rejected_by"] == "usr_reviewer"

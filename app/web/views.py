@@ -13,12 +13,12 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
 from app.core.config import PROJECT_ROOT, settings
-from app.core.errors import AppError
+from app.core.errors import AppError, ErrorCode
 from app.models import AiTrace, Claim, Customer, ExamReport, Guideline, GuidelineChunk, Plan, User
 from app.modules.intake import service as intake_service
 from app.modules.kb import service as kb_service
@@ -71,7 +71,18 @@ def _ctx(request: Request, active: str, title: str, subtitle: str = "", **extra)
 
 
 def _demo_user(db: Session) -> User | None:
-    return db.scalar(select(User).where(User.email == settings.demo_user_email))
+    user = db.scalar(select(User).where(User.email == settings.demo_user_email))
+    if user is not None and not user.is_active:
+        raise AppError(ErrorCode.PERMISSION_DENIED, f"演示账号已停用: {user.email}", 403)
+    return user
+
+
+def _demo_org_id(db: Session) -> str:
+    """旧版页面只有演示身份：所有查询必须收口到演示机构，不能展示别家数据。"""
+    user = _demo_user(db)
+    if user is None:  # pragma: no cover - bootstrap 保证存在
+        raise HTTPException(status_code=503, detail="演示身份未初始化")
+    return user.org_id
 
 
 def _render(name: str, ctx: dict) -> HTMLResponse:
@@ -83,25 +94,48 @@ def _render(name: str, ctx: dict) -> HTMLResponse:
 # ---------------------------------------------------------------------------
 @router.get("/", response_class=HTMLResponse, summary="工作台")
 def dashboard(request: Request, db: Session = Depends(get_db)):
-    report_stats = dict(db.execute(select(ExamReport.status, func.count()).group_by(ExamReport.status)).all())
-    plan_stats = dict(db.execute(select(Plan.status, func.count()).group_by(Plan.status)).all())
-    claim_stats = dict(db.execute(select(Claim.status, func.count()).group_by(Claim.status)).all())
+    org_id = _demo_org_id(db)
+    report_stats = dict(db.execute(
+        select(ExamReport.status, func.count())
+        .where(ExamReport.org_id == org_id)
+        .group_by(ExamReport.status)
+    ).all())
+    plan_stats = dict(db.execute(
+        select(Plan.status, func.count())
+        .where(Plan.org_id == org_id)
+        .group_by(Plan.status)
+    ).all())
+    claim_stats = dict(db.execute(
+        select(Claim.status, func.count())
+        .join(Plan, Plan.id == Claim.plan_id)
+        .where(Plan.org_id == org_id)
+        .group_by(Claim.status)
+    ).all())
 
     calls, cost, avg_latency = db.execute(
         select(func.count(AiTrace.id),
                func.coalesce(func.sum(AiTrace.cost_cny), 0.0),
                func.coalesce(func.avg(AiTrace.latency_ms), 0.0))
+        .where(AiTrace.org_id == org_id)
     ).one()
 
     recent = db.execute(
         select(ExamReport, Customer.name)
         .join(Customer, ExamReport.customer_id == Customer.id)
+        .where(ExamReport.org_id == org_id)
         .order_by(ExamReport.created_at.desc())
         .limit(8)
     ).all()
 
-    guideline_count = db.scalar(select(func.count()).select_from(Guideline)) or 0
-    chunk_count = db.scalar(select(func.count()).select_from(GuidelineChunk)) or 0
+    visible_guidelines = or_(Guideline.org_id == org_id, Guideline.org_id.is_(None))
+    guideline_count = db.scalar(
+        select(func.count()).select_from(Guideline).where(visible_guidelines)
+    ) or 0
+    chunk_count = db.scalar(
+        select(func.count()).select_from(GuidelineChunk)
+        .join(Guideline, Guideline.id == GuidelineChunk.guideline_id)
+        .where(visible_guidelines)
+    ) or 0
     pending = sum(report_stats.get(key, 0) for key in ("uploaded", "parsing", "extracted", "reviewing"))
     total_claims = sum(claim_stats.values()) or 0
     verified_rate = (claim_stats.get("verified", 0) / total_claims) if total_claims else 0.0
@@ -130,6 +164,7 @@ def reports_page(request: Request, db: Session = Depends(get_db)):
     rows = db.execute(
         select(ExamReport, Customer.name)
         .join(Customer, ExamReport.customer_id == Customer.id)
+        .where(ExamReport.org_id == _demo_org_id(db))
         .order_by(ExamReport.created_at.desc())
         .limit(60)
     ).all()
@@ -141,8 +176,9 @@ def reports_page(request: Request, db: Session = Depends(get_db)):
 
 @router.get("/reports/{report_id}", response_class=HTMLResponse, summary="报告核对详情")
 def report_detail_page(report_id: str, request: Request, db: Session = Depends(get_db)):
+    org_id = _demo_org_id(db)
     try:
-        detail = intake_service.get_report_detail(db, report_id)
+        detail = intake_service.get_report_detail(db, report_id, org_id=org_id)
     except AppError as exc:
         raise HTTPException(status_code=404, detail=exc.message) from exc
     # 解析失败/尚未产出版本时 current_revision 为 None——页面必须能渲染这种「坏状态」，
@@ -182,7 +218,7 @@ def report_detail_page(report_id: str, request: Request, db: Session = Depends(g
 # ---------------------------------------------------------------------------
 @router.get("/search", response_class=HTMLResponse, summary="检索调试台")
 def search_page(request: Request, db: Session = Depends(get_db)):
-    guidelines = kb_service.list_guidelines(db, org_id=None)
+    guidelines = kb_service.list_guidelines(db, org_id=_demo_org_id(db))
     return _render("search.html", _ctx(
         request, "search", "检索调试台", "看召回、看分数、看拒答理由",
         guidelines=guidelines,
@@ -200,6 +236,7 @@ def plans_page(request: Request, db: Session = Depends(get_db)):
     rows = db.execute(
         select(Plan, Customer.name)
         .join(Customer, Plan.customer_id == Customer.id)
+        .where(Plan.org_id == _demo_org_id(db))
         .order_by(Plan.created_at.desc())
         .limit(60)
     ).all()
@@ -212,8 +249,9 @@ def plans_page(request: Request, db: Session = Depends(get_db)):
 
 @router.get("/plans/{plan_id}", response_class=HTMLResponse, summary="方案详情与签发")
 def plan_detail_page(plan_id: str, request: Request, db: Session = Depends(get_db)):
+    org_id = _demo_org_id(db)
     try:
-        plan = plan_service.get_plan(db, plan_id)
+        plan = plan_service.get_plan(db, plan_id, org_id=org_id)
     except AppError as exc:
         raise HTTPException(status_code=404, detail=exc.message) from exc
     customer = db.get(Customer, plan["customer_id"])
@@ -237,8 +275,7 @@ def plan_detail_page(plan_id: str, request: Request, db: Session = Depends(get_d
 # ---------------------------------------------------------------------------
 @router.get("/guidelines", response_class=HTMLResponse, summary="指南库")
 def guidelines_page(request: Request, db: Session = Depends(get_db)):
-    user = _demo_user(db)
-    guidelines = kb_service.list_guidelines(db, org_id=user.org_id if user else None)
+    guidelines = kb_service.list_guidelines(db, org_id=_demo_org_id(db))
     total_chunks = sum(item.get("chunk_count") or 0 for item in guidelines)
     return _render("guidelines.html", _ctx(
         request, "guidelines", "指南知识库", "条款级切分 · 向量索引 · 引用可回溯",

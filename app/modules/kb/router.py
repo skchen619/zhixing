@@ -11,8 +11,10 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_org_id
+from app.api.deps import get_db, get_org_id, require_role
 from app.core.errors import AppError, ErrorCode
+from app.core.roles import ROLE_ADMIN
+from app.models.domain import User
 from app.modules.kb import service
 from app.modules.kb.retriever import retrieve
 
@@ -39,26 +41,26 @@ class SearchIn(BaseModel):
 def create_guideline(
     payload: GuidelineIngestIn,
     db: Session = Depends(get_db),
-    org_id: str = Depends(get_org_id),
+    user: User = Depends(require_role(ROLE_ADMIN)),
 ) -> dict:
     # 机构归属只能落在自己机构：演示身份虽然可切用户，但服务端不能接受「把指南写进别人机构」
     # （否则任何能调这个接口的人都能往别的机构知识库里塞内容，检索时还会被召回）。
-    if payload.org_id is not None and payload.org_id != org_id:
+    if payload.org_id is not None and payload.org_id != user.org_id:
         raise AppError(
-            ErrorCode.VALIDATION_FAILED,
+            ErrorCode.PERMISSION_DENIED,
             "不能把指南导入到其他机构；平台公共指南请由平台管理员单独维护",
             403,
         )
     guideline = service.ingest_guideline(
         db,
-        org_id=org_id,
+        org_id=user.org_id,
         title=payload.title,
         publisher=payload.publisher,
         version=payload.version,
         text=payload.text,
         effective_date=payload.effective_date,
     )
-    return service.get_guideline_detail(db, guideline.id)
+    return service.get_guideline_detail(db, guideline.id, org_id=user.org_id)
 
 
 @router.get("/guidelines", summary="指南列表（含版本与分片数）")
@@ -67,8 +69,9 @@ def list_guidelines(db: Session = Depends(get_db), org_id: str = Depends(get_org
 
 
 @router.get("/guidelines/{guideline_id}", summary="指南详情与分片（含原文区间）")
-def get_guideline(guideline_id: str, db: Session = Depends(get_db)) -> dict:
-    return service.get_guideline_detail(db, guideline_id)
+def get_guideline(guideline_id: str, db: Session = Depends(get_db),
+                  org_id: str = Depends(get_org_id)) -> dict:
+    return service.get_guideline_detail(db, guideline_id, org_id=org_id)
 
 
 @router.post("/search", summary="检索调试台：top-k 命中 + 四路分数")

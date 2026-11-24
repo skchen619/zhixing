@@ -121,7 +121,7 @@ def test_guideline_ingest_cannot_target_other_org(client, db, org_id):
         "org_id": other.id,
     })
     assert resp.status_code == 403, resp.text
-    assert resp.json()["detail"]["code"] == "VALIDATION_FAILED"
+    assert resp.json()["detail"]["code"] == "PERMISSION_DENIED"
 
 
 # --------------------------------------------------------------------------- #

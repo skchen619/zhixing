@@ -30,7 +30,9 @@ class Guideline(Base, TimestampMixin):
         back_populates="guideline", cascade="all, delete-orphan", order_by="GuidelineChunk.seq"
     )
 
-    __table_args__ = (sa.UniqueConstraint("title", "version", name="uq_guideline_title_version"),)
+    __table_args__ = (
+        sa.UniqueConstraint("org_id", "title", "version", name="uq_guideline_title_version"),
+    )
 
 
 class GuidelineChunk(Base, TimestampMixin):

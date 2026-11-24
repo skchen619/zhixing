@@ -31,9 +31,11 @@ from app.models import Base  # noqa: E402
 @pytest.fixture(scope="session", autouse=True)
 def _schema():
     Base.metadata.create_all(engine)
-    from app.core.bootstrap import ensure_demo_identity
+    from app.core.bootstrap import ensure_demo_identity, ensure_demo_roles, ensure_demo_tenant_b
 
     org, _user = ensure_demo_identity()
+    ensure_demo_roles()
+    ensure_demo_tenant_b()
     yield org
     Base.metadata.drop_all(engine)
     engine.dispose()

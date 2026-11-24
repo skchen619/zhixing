@@ -23,7 +23,12 @@ if str(ROOT) not in sys.path:
 
 from sqlalchemy import func, inspect, select  # noqa: E402
 
-from app.core.bootstrap import ensure_demo_identity  # noqa: E402
+from app.core.bootstrap import (  # noqa: E402
+    ensure_demo_identity,
+    ensure_demo_roles,
+    ensure_demo_tenant_b,
+    normalize_legacy_roles,
+)
 from app.core.config import settings  # noqa: E402
 from app.core.db import SessionLocal, engine  # noqa: E402
 from app.core.seed import seed_demo_guideline, seed_metric_dict  # noqa: E402
@@ -47,7 +52,10 @@ def bootstrap(reset: bool = False) -> dict[str, int]:
         raise SystemExit("[!] --reset 只支持 SQLite；PostgreSQL 请用 alembic downgrade base 后再 upgrade head")
 
     ensure_schema(reset)
+    normalize_legacy_roles()
     org, _user = ensure_demo_identity()
+    ensure_demo_roles()
+    ensure_demo_tenant_b()
 
     with SessionLocal() as db:
         created_metrics = seed_metric_dict(db)

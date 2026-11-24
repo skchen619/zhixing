@@ -432,7 +432,10 @@ def _ensure_guidelines(db: Session, dataset_dir: Path, org_id: str | None,
 
     for path in files:
         title = f"评测语料·{path.stem}"
-        existing = db.scalar(select(Guideline).where(Guideline.title == title))
+        org_clause = (
+            Guideline.org_id.is_(None) if org_id is None else Guideline.org_id == org_id
+        )
+        existing = db.scalar(select(Guideline).where(Guideline.title == title, org_clause))
         if existing is not None:
             guideline_ids.append(existing.id)
             notes.append(f"评测指南语料已存在，复用：{path.name}")

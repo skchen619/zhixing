@@ -29,9 +29,9 @@ from app.models.plan import (
 from app.modules.plan.schemas import PlanDetail
 
 
-def get_plan(db: Session, plan_id: str) -> dict:
+def get_plan(db: Session, plan_id: str, *, org_id: str) -> dict:
     """方案详情：claims 带引用校验状态（verified/needs_human），tasks 带 week/day 与日期。"""
-    plan = _get_or_404(db, plan_id)
+    plan = _get_or_404(db, plan_id, org_id=org_id)
     claims = db.scalars(
         select(Claim).where(Claim.plan_id == plan_id).order_by(Claim.seq)
     ).all()
@@ -73,7 +73,7 @@ def get_plan(db: Session, plan_id: str) -> dict:
     return detail.model_dump()
 
 
-def approve_plan(db: Session, plan_id: str, *, actor_id: str, note: str = "") -> Plan:
+def approve_plan(db: Session, plan_id: str, *, org_id: str, actor_id: str, note: str = "") -> Plan:
     """门禁 4：人工签发。校验状态 → 过滤无依据建议 → 冻结快照 → 原子改状态 → 写审计。
 
     审查发现并修掉的两个漏洞：
@@ -82,7 +82,7 @@ def approve_plan(db: Session, plan_id: str, *, actor_id: str, note: str = "") ->
     2. 原实现是「读状态 → 改状态 → commit」，两个窗口同时签发都会成功、审计里两个签发人。
        现在用条件 UPDATE（CAS）切状态，第二个签发者会收到 400。
     """
-    plan = _get_or_404(db, plan_id)
+    plan = _get_or_404(db, plan_id, org_id=org_id)
     if plan.refusal_reason:
         # 拒答方案没有任何指南依据，签发等于放行「无依据建议」——这是产品的红线，必须拦住
         raise AppError(
@@ -163,9 +163,9 @@ def approve_plan(db: Session, plan_id: str, *, actor_id: str, note: str = "") ->
     return plan
 
 
-def reject_plan(db: Session, plan_id: str, *, actor_id: str, reason: str) -> Plan:
+def reject_plan(db: Session, plan_id: str, *, org_id: str, actor_id: str, reason: str) -> Plan:
     """退回。状态用 superseded 而不是新增 rejected 值——理由见函数内注释。"""
-    plan = _get_or_404(db, plan_id)
+    plan = _get_or_404(db, plan_id, org_id=org_id)
     reason = (reason or "").strip()
     if not reason:
         raise AppError(ErrorCode.VALIDATION_FAILED, "退回必须填写原因，便于复盘与追责", 400)
@@ -207,9 +207,10 @@ def reject_plan(db: Session, plan_id: str, *, actor_id: str, reason: str) -> Pla
 # --------------------------------------------------------------------------- #
 # 内部工具
 # --------------------------------------------------------------------------- #
-def _get_or_404(db: Session, plan_id: str) -> Plan:
+def _get_or_404(db: Session, plan_id: str, *, org_id: str) -> Plan:
     plan = db.get(Plan, plan_id)
-    if plan is None:
+    if plan is None or plan.org_id != org_id:
+        # 跨机构与不存在同一形状，不泄露存在性
         raise AppError(ErrorCode.NOT_FOUND, "方案不存在", 404)
     return plan
 

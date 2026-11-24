@@ -19,7 +19,10 @@ class Org(Base, TimestampMixin):
 
 
 class User(Base, TimestampMixin):
-    """骨架期只有两个角色：admin（机构管理员）、health_manager（健康管理师）。"""
+    """机构内账号。角色：consultant（咨询师）/ reviewer（审核）/ admin（管理员）。
+
+    岗位只决定「能不能做」；数据可见范围由各 service 的 org 隔离负责。
+    """
 
     __tablename__ = "app_user"
 
@@ -27,7 +30,7 @@ class User(Base, TimestampMixin):
     org_id: Mapped[str] = mapped_column(sa.ForeignKey("org.id", ondelete="CASCADE"), index=True, nullable=False)
     email: Mapped[str] = mapped_column(sa.String(160), nullable=False)
     name: Mapped[str] = mapped_column(sa.String(60), nullable=False)
-    role: Mapped[str] = mapped_column(sa.String(30), nullable=False, default="health_manager")
+    role: Mapped[str] = mapped_column(sa.String(30), nullable=False, default="consultant")
     is_active: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=True)
 
     __table_args__ = (sa.UniqueConstraint("org_id", "email", name="uq_user_org_email"),)

@@ -25,6 +25,11 @@ from app.modules.kb.schemas import ChunkDraft
 _STAGE_NAMES = ["chunk", "embed", "index"]
 
 
+def _guideline_org_filter(org_id: str | None):
+    """指南可见性/唯一性都要按机构：公共指南用 org_id IS NULL 匹配。"""
+    return Guideline.org_id.is_(None) if org_id is None else Guideline.org_id == org_id
+
+
 def ingest_guideline(
     db: Session,
     *,
@@ -35,7 +40,7 @@ def ingest_guideline(
     text: str,
     effective_date=None,
 ) -> Guideline:
-    """导入一份指南文本；幂等键 = `guideline:{title}:{version}`。"""
+    """导入一份指南文本；幂等键 = `guideline:{org}:{title}:{version}`。"""
     title = (title or "").strip()
     version = (version or "v1").strip()
     if not title:
@@ -44,16 +49,21 @@ def ingest_guideline(
         raise AppError(ErrorCode.VALIDATION_FAILED, "指南正文不能为空", 400)
 
     existing = db.scalar(
-        select(Guideline).where(Guideline.title == title, Guideline.version == version)
+        select(Guideline).where(
+            Guideline.title == title,
+            Guideline.version == version,
+            _guideline_org_filter(org_id),
+        )
     )
     if existing is not None and (existing.chunk_count or 0) > 0:
-        # 同一 title+version 视为同一份指南：重复导入是幂等操作，不产生新版本（版本由 AI/人工显式升级）
+        # 同一机构同一 title+version 视为同一份指南：重复导入是幂等操作，不产生新版本
         # 注意：chunk_count=0 说明上一轮在 index 阶段失败、留下了半成品指南 —— 必须重跑而不是直接返回，
         # 否则这指南会永久没有分片、检索永远漏掉它（审查发现的静默失败）。
         return existing
 
     job_org_id = org_id or _fallback_org_id(db)
-    idempotency_key = f"guideline:{title}:{version}"
+    # 幂等键必须带 org：否则 A 机构导入过的同名同版本指南会让 B 复用 A 的 job/指南（跨机构串数据）。
+    idempotency_key = f"guideline:{org_id or 'public'}:{title}:{version}"
     job, _created = get_or_create_job(
         db,
         org_id=job_org_id,
@@ -97,7 +107,11 @@ def ingest_guideline(
 
     def handle_index(current_job, stage) -> dict:
         guideline = db.scalar(
-            select(Guideline).where(Guideline.title == title, Guideline.version == version)
+            select(Guideline).where(
+                Guideline.title == title,
+                Guideline.version == version,
+                _guideline_org_filter(org_id),
+            )
         )
         if guideline is None:
             guideline = Guideline(
@@ -132,7 +146,11 @@ def ingest_guideline(
 
     run_stages(db, job, {"chunk": handle_chunk, "embed": handle_embed, "index": handle_index})
     guideline = db.scalar(
-        select(Guideline).where(Guideline.title == title, Guideline.version == version)
+        select(Guideline).where(
+            Guideline.title == title,
+            Guideline.version == version,
+            _guideline_org_filter(org_id),
+        )
     )
     if guideline is None:  # pragma: no cover - index 成功则必然存在
         raise AppError(ErrorCode.JOB_FAILED, "指南入库后未找到记录", 500)
@@ -174,13 +192,14 @@ def _write_chunks(
     guideline.chunk_count = len(drafts)
 
 
-def get_guideline_detail(db: Session, guideline_id: str) -> dict:
+def get_guideline_detail(db: Session, guideline_id: str, *, org_id: str) -> dict:
     """指南详情：元信息 + 分片（含原文区间，前端能回原文高亮）。
 
     不返回原始向量：1024 维数组对前端没价值，体积还大；只给 embedding_dim 让运维确认「已向量化」。
+    可见范围 = 本机构私有 + 平台公共（org_id 为空）；别家私有指南与不存在同一形状 404。
     """
     guideline = db.get(Guideline, guideline_id)
-    if guideline is None:
+    if guideline is None or guideline.org_id not in (None, org_id):
         raise AppError(ErrorCode.NOT_FOUND, "指南不存在", 404)
     chunks = db.scalars(
         select(GuidelineChunk)

@@ -143,6 +143,7 @@ def seed_demo_guideline(db: Session, org_id: str) -> Guideline | None:
 
     existing = db.scalar(
         select(Guideline).where(
+            Guideline.org_id == org_id,
             Guideline.title == title,
             Guideline.version == DEMO_GUIDELINE_VERSION,
         )

@@ -75,18 +75,19 @@ def _upload(db, org_id: str, data: bytes):
     return report, job, created
 
 
-def _advance_to_confirmed(db, report_id: str, actor: str = "usr_test") -> dict:
+def _advance_to_confirmed(db, report_id: str, org_id: str, actor: str = "usr_test") -> dict:
     """把一份报告推进到「已确认基础信息 + 指标全部采纳」的状态，返回 detail。"""
-    detail = service.get_report_detail(db, report_id)
-    service.confirm_basic(db, report_id, actor_id=actor, patch={"name": "林知远", "gender": "male"})
+    detail = service.get_report_detail(db, report_id, org_id=org_id)
+    service.confirm_basic(db, report_id, org_id=org_id, actor_id=actor,
+                          patch={"name": "林知远", "gender": "male"})
     db.commit()
     service.review_metrics(
-        db, report_id, actor_id=actor,
+        db, report_id, org_id=org_id, actor_id=actor,
         items=[{"metric_code": m["metric_code"], "action": "adopted"}
                for m in detail["current_revision"]["metrics"]],
     )
     db.commit()
-    return service.get_report_detail(db, report_id)
+    return service.get_report_detail(db, report_id, org_id=org_id)
 
 
 # ---------------------------------------------------------------------------
@@ -141,14 +142,14 @@ def test_gate_order_is_enforced(db, org_id, make_report_pdf):
     report, _job, _created = _upload(db, org_id, make_report_pdf("order"))
 
     with pytest.raises(HTTPException) as excinfo:
-        service.confirm_effective(db, report.id, actor_id="usr_test")
+        service.confirm_effective(db, report.id, org_id=org_id, actor_id="usr_test")
     db.rollback()
     assert excinfo.value.status_code == 400
     assert excinfo.value.detail["code"] == ErrorCode.INVALID_STATE
 
     # 没确认基础信息就改指标同样被挡住（「保存 ≠ 生效」的另一半）
     with pytest.raises(HTTPException) as excinfo2:
-        service.review_metrics(db, report.id, actor_id="usr_test",
+        service.review_metrics(db, report.id, org_id=org_id, actor_id="usr_test",
                                items=[{"metric_code": "fbg", "action": "adopted"}])
     db.rollback()
     assert excinfo2.value.detail["code"] == ErrorCode.INVALID_STATE
@@ -156,10 +157,10 @@ def test_gate_order_is_enforced(db, org_id, make_report_pdf):
 
 def test_full_gates_switch_effective_pointer(db, org_id, make_report_pdf):
     report, _job, _created = _upload(db, org_id, make_report_pdf("full"))
-    detail = _advance_to_confirmed(db, report.id)
+    detail = _advance_to_confirmed(db, report.id, org_id)
     revision_id = detail["current_revision"]["id"]
 
-    revision = service.confirm_effective(db, report.id, actor_id="usr_test")
+    revision = service.confirm_effective(db, report.id, org_id=org_id, actor_id="usr_test")
     db.refresh(report)
 
     assert revision.id == revision_id
@@ -178,22 +179,22 @@ def test_full_gates_switch_effective_pointer(db, org_id, make_report_pdf):
 
     # 生效后不允许再走基础信息确认（重复确认会制造第二套「事实」）
     with pytest.raises(HTTPException) as excinfo:
-        service.confirm_basic(db, report.id, actor_id="usr_test", patch={"name": "别人"})
+        service.confirm_basic(db, report.id, org_id=org_id, actor_id="usr_test", patch={"name": "别人"})
     db.rollback()
     assert excinfo.value.detail["code"] == ErrorCode.INVALID_STATE
 
 
 def test_review_corrected_recomputes_judgment_and_blocks_stale_version(db, org_id, make_report_pdf):
     report, _job, _created = _upload(db, org_id, make_report_pdf("correct"))
-    detail = service.get_report_detail(db, report.id)
+    detail = service.get_report_detail(db, report.id, org_id=org_id)
     fbg = next(m for m in detail["current_revision"]["metrics"] if m["metric_code"] == "fbg")
 
-    service.confirm_basic(db, report.id, actor_id="usr_test", patch={"name": "林知远"})
+    service.confirm_basic(db, report.id, org_id=org_id, actor_id="usr_test", patch={"name": "林知远"})
     db.commit()
 
     with pytest.raises(HTTPException) as stale:
         service.review_metrics(
-            db, report.id, actor_id="usr_test",
+            db, report.id, org_id=org_id, actor_id="usr_test",
             items=[{"metric_code": "fbg", "action": "corrected", "value_num": 5.1,
                     "row_version": fbg["row_version"] + 99}],
         )
@@ -201,7 +202,7 @@ def test_review_corrected_recomputes_judgment_and_blocks_stale_version(db, org_i
     assert stale.value.status_code == 409
 
     service.review_metrics(
-        db, report.id, actor_id="usr_test",
+        db, report.id, org_id=org_id, actor_id="usr_test",
         items=[{"metric_code": "fbg", "action": "corrected", "value_num": 5.1,
                 "row_version": fbg["row_version"]}],
     )
@@ -222,7 +223,7 @@ def test_review_corrected_recomputes_judgment_and_blocks_stale_version(db, org_i
 # ---------------------------------------------------------------------------
 def test_metrics_summary_reflects_reviews(db, org_id, make_report_pdf):
     report, _job, _created = _upload(db, org_id, make_report_pdf("summary"))
-    _advance_to_confirmed(db, report.id)
+    _advance_to_confirmed(db, report.id, org_id)
     summary = service.metrics_summary(db, org_id)
     assert isinstance(summary, dict) and summary
     assert str(summary), "看板不能是空结构"
@@ -299,7 +300,7 @@ def test_failed_report_cannot_pass_any_gate(db, org_id):
     report = _make_failed_report(db, org_id, metric_count=2)
 
     with pytest.raises(HTTPException) as excinfo:
-        service.confirm_basic(db, report.id, actor_id="usr_test", patch={"name": "失败客户"})
+        service.confirm_basic(db, report.id, org_id=org_id, actor_id="usr_test", patch={"name": "失败客户"})
     db.rollback()
     assert excinfo.value.status_code == 400
     assert excinfo.value.detail["code"] == ErrorCode.INVALID_STATE
@@ -312,7 +313,7 @@ def test_failed_report_cannot_pass_any_gate(db, org_id):
     db.commit()
 
     with pytest.raises(HTTPException) as excinfo2:
-        service.confirm_effective(db, report.id, actor_id="usr_test")
+        service.confirm_effective(db, report.id, org_id=org_id, actor_id="usr_test")
     db.rollback()
     assert excinfo2.value.detail["code"] == ErrorCode.INVALID_STATE
     db.refresh(report)

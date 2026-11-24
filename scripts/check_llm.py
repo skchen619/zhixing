@@ -116,7 +116,7 @@ def calibrate() -> int:
     bootstrap_all()
     with SessionLocal() as db:
         seed_metric_dict(db)
-        org = db.scalar(select(Org))
+        org = db.scalar(select(Org).where(Org.slug == "demo"))
         if org is None:
             print("  ❌ 演示机构未初始化")
             return 1

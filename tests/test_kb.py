@@ -153,7 +153,7 @@ def test_ingest_guideline_is_idempotent(db, org_id):
     job_count = db.scalar(
         select(func.count())
         .select_from(Job)
-        .where(Job.idempotency_key == f"guideline:{title}:v1")
+        .where(Job.idempotency_key == f"guideline:{org_id}:{title}:v1")
     )
     assert job_count == 1, "幂等键要兜住重复入库，不重复建任务/不重复计费"
 
@@ -321,7 +321,7 @@ def test_ingest_recovers_after_index_stage_failure(db, org_id, monkeypatch):
     # 1) 失败不留半成品：没有 guideline 行，否则后续幂等短路会返回 0 分片指南，检索永久漏掉
     assert db.scalar(select(Guideline).where(Guideline.title == title)) is None
     # 2) job 必须落 failed，不能卡在 running
-    job = db.scalar(select(Job).where(Job.idempotency_key == f"guideline:{title}:v1"))
+    job = db.scalar(select(Job).where(Job.idempotency_key == f"guideline:{org_id}:{title}:v1"))
     assert job is not None and job.status == "failed"
 
     # 3) 第二次调用能恢复：重新切分/向量化并写入分片

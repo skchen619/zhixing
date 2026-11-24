@@ -61,7 +61,7 @@ def main() -> int:
     bootstrap_all()
     with SessionLocal() as db:
         seed_metric_dict(db)
-        org = db.scalar(select(Org))
+        org = db.scalar(select(Org).where(Org.slug == "demo"))
         assert org is not None
         org_id = org.id
         trace_before = int(db.scalar(select(func.count()).select_from(AiTrace)) or 0)
@@ -79,7 +79,7 @@ def main() -> int:
                     data=pdf_path.read_bytes(), source_system="external",
                 )
                 db.commit()
-                detail = intake.get_report_detail(db, report.id)
+                detail = intake.get_report_detail(db, report.id, org_id=org_id)
                 metrics = (detail["current_revision"] or {}).get("metrics") or []
         except AppError as exc:
             bucket = "need_ocr" if exc.code in ("PARSE_FAILED", "OCR_UNAVAILABLE", "OCR_FAILED") else "to_human"

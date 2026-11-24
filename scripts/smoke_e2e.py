@@ -24,6 +24,7 @@ if hasattr(sys.stdout, "reconfigure"):
 from sqlalchemy import select  # noqa: E402
 
 from app.core.bootstrap import bootstrap_all  # noqa: E402
+from app.core.config import settings  # noqa: E402
 from app.core.db import SessionLocal  # noqa: E402
 from app.core.seed import seed_demo_guideline, seed_metric_dict  # noqa: E402
 from app.models import Customer, ExamReport, ExamRevision, Org, User  # noqa: E402
@@ -39,10 +40,18 @@ def main() -> int:
     bootstrap_all()
     with SessionLocal() as db:
         seed_metric_dict(db)
-        org = db.scalar(select(Org))
-        user = db.scalar(select(User))
+        org = db.scalar(select(Org).where(Org.slug == "demo"))
+        user = None
+        if org is not None:
+            user = db.scalar(
+                select(User).where(
+                    User.org_id == org.id,
+                    User.email == settings.demo_user_email,
+                )
+            )
         db.commit()
-        assert org is not None and user is not None
+        if org is None or user is None:
+            raise SystemExit("演示机构/用户未初始化，请先运行 scripts/dev_bootstrap.py")
         if seed_demo_guideline(db, org.id) is not None:
             db.commit()
 
@@ -85,18 +94,18 @@ def main() -> int:
 
         # 3) 三级门禁
         step("3/7 三级门禁")
-        detail = intake.get_report_detail(db, report.id)
+        detail = intake.get_report_detail(db, report.id, org_id=org.id)
         rev_detail = detail["current_revision"]
         metrics = rev_detail["metrics"]
         print(f"抽取指标 {len(metrics)} 项，异常 {sum(1 for m in metrics if m['judgment'] != 'normal')} 项")
         basic_patch = {"name": rev_detail["basic"]["name"] or "冒烟客户",
                        "gender": rev_detail["basic"]["gender"]}
-        intake.confirm_basic(db, report.id, actor_id=user.id, patch=basic_patch)
+        intake.confirm_basic(db, report.id, org_id=org.id, actor_id=user.id, patch=basic_patch)
         db.commit()
         items = [{"metric_code": m["metric_code"], "action": "adopted"} for m in metrics]
-        intake.review_metrics(db, report.id, actor_id=user.id, items=items)
+        intake.review_metrics(db, report.id, org_id=org.id, actor_id=user.id, items=items)
         db.commit()
-        revision = intake.confirm_effective(db, report.id, actor_id=user.id)
+        revision = intake.confirm_effective(db, report.id, org_id=org.id, actor_id=user.id)
         db.commit()
         db.refresh(report)
         print(f"生效修订 rev_no={revision.rev_no} status={revision.status} "
@@ -137,7 +146,8 @@ def main() -> int:
         if plan.refusal_reason:
             print("方案被拒答，跳过签发（这正是期望行为：没依据不能流出）")
         else:
-            approved = plan_service.approve_plan(db, plan.id, actor_id=user.id, note="冒烟验证")
+            approved = plan_service.approve_plan(db, plan.id, org_id=org.id, actor_id=user.id,
+                                                  note="冒烟验证")
             db.commit()
             print(f"plan.status={approved.status} snapshot={'有' if approved.snapshot_json else '无'} "
                   f"approved_by={approved.approved_by}")

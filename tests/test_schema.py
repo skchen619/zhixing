@@ -181,3 +181,64 @@ def test_ensure_stages_renumbers_when_stage_list_grows(db, org_id):
     seqs = [stage.seq for stage in stages]
     assert seqs == [0, 1, 2, 3], f"seq 必须唯一且连续，实际 {seqs}"
     assert [stage.name for stage in stages] == ["parse_pdf", "ocr", "extract", "validate"]
+
+
+def test_role_migration_maps_legacy_health_manager():
+    """0003 数据迁移：历史 health_manager → consultant，downgrade 可逆（有损，见迁移注释）。"""
+    paths = sorted(MIGRATION_FILES)
+    roles_path = next((path for path in paths if path.stem.startswith("0003")), None)
+    assert roles_path is not None, "缺少 0003 角色迁移"
+    modules = [_load_migration(path) for path in paths]
+    index = paths.index(roles_path)
+
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        for module in modules[:index]:
+            module.op = Operations(MigrationContext.configure(conn))
+            module.upgrade()
+        conn.execute(sa.text(
+            "INSERT INTO org (id, name, slug, created_at, updated_at) "
+            "VALUES ('org_legacy', '旧机构', 'legacy', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        ))
+        conn.execute(sa.text(
+            "INSERT INTO app_user (id, org_id, email, name, role, is_active, created_at, updated_at) "
+            "VALUES ('usr_legacy', 'org_legacy', 'legacy@example.com', '旧用户', 'health_manager', 1, "
+            "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        ))
+        modules[index].op = Operations(MigrationContext.configure(conn))
+        modules[index].upgrade()
+        role = conn.execute(sa.text("SELECT role FROM app_user WHERE id='usr_legacy'")).scalar()
+        assert role == "consultant"
+
+    with engine.begin() as conn:
+        modules[index].op = Operations(MigrationContext.configure(conn))
+        modules[index].downgrade()
+        role = conn.execute(sa.text("SELECT role FROM app_user WHERE id='usr_legacy'")).scalar()
+        assert role == "health_manager"
+    engine.dispose()
+
+
+def test_guideline_org_unique_downgrade_refuses_cross_org_duplicates():
+    modules = [_load_migration(path) for path in sorted(MIGRATION_FILES)]
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        for module in modules:
+            module.op = Operations(MigrationContext.configure(conn))
+            module.upgrade()
+        for org_id in ("org_gdl_a", "org_gdl_b"):
+            conn.execute(sa.text(
+                "INSERT INTO org (id, name, slug, created_at, updated_at) "
+                "VALUES (:id, :id, :id, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            ), {"id": org_id})
+            conn.execute(sa.text(
+                "INSERT INTO guideline (id, org_id, title, publisher, version, status, "
+                "chunk_count, created_at, updated_at) "
+                "VALUES (:gid, :org, '同名指南', '测试', 'v1', 'active', 0, "
+                "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            ), {"gid": f"gdl_{org_id}", "org": org_id})
+
+    with pytest.raises(RuntimeError, match="跨机构同名同版本指南"):
+        with engine.begin() as conn:
+            modules[-1].op = Operations(MigrationContext.configure(conn))
+            modules[-1].downgrade()
+    engine.dispose()
