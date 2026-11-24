@@ -32,6 +32,21 @@ vi.mock('@/api/endpoints', () => ({
   },
 }))
 
+const viewerMocks = vi.hoisted(() => ({ goToPage: vi.fn() }))
+vi.mock('@/components/PdfViewer.vue', async () => {
+  const { defineComponent, h } = await import('vue')
+  return {
+    default: defineComponent({
+      name: 'PdfViewer',
+      props: { fileUrl: String },
+      setup(_props, { expose }) {
+        expose({ goToPage: viewerMocks.goToPage })
+        return () => h('div', { class: 'stub-pdf-viewer' })
+      },
+    }),
+  }
+})
+
 import { ApiError } from '@/api/client'
 import ReportDetailPage from '@/pages/ReportDetailPage.vue'
 
@@ -90,6 +105,7 @@ function failedDetail() {
 }
 
 beforeEach(() => {
+  viewerMocks.goToPage.mockReset()
   routeMock.query = {}
   pushMock.mockReset()
   getReportMock.mockReset().mockResolvedValue(detail())
@@ -200,6 +216,30 @@ describe('报告核对页', () => {
     expect(wrapper.text()).toContain('不能为空')
   })
 
+
+  it('点击指标行的「第 N 页」会打开左侧原件并跳到对应页+引文', async () => {
+    const wrapper = await mountReady()
+    const locate = wrapper.find('button[data-role="locate-original"]')
+    expect(locate.exists(), '指标行要有定位原件的入口').toBe(true)
+
+    await locate.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.stub-pdf-viewer').exists(), '点击后左侧应挂载原件查看器').toBe(true)
+    expect(viewerMocks.goToPage).toHaveBeenCalledWith(1, '01.收缩压148mmol/L，本报告列为偏高。')
+  })
+
+  it('门禁 1 的「查看原件」打开原件第 1 页', async () => {
+    const wrapper = await mountReady()
+    const open = wrapper.findAll('button').find((item) => item.text().includes('查看原件'))
+    expect(open).toBeTruthy()
+
+    await open!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.stub-pdf-viewer').exists()).toBe(true)
+    expect(viewerMocks.goToPage.mock.calls[0][0]).toBe(1)
+  })
   it('已抽取未确认的旧报告也能「按当前规则重新解析」', async () => {
     const wrapper = await mountReady()
     reparseMock.mockResolvedValue({})

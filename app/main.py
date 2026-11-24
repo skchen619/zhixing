@@ -70,7 +70,7 @@ def create_app() -> FastAPI:
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-            "script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+            "script-src 'self'; worker-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'",
         )
         return response
 

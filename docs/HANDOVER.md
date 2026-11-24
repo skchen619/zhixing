@@ -83,3 +83,11 @@ npm run dev            # 开发：5173，/api 代理到 8000
 2. 列表接口一次拉 200 条、无分页（报告数 >500 前补）；
 3. 没有 Playwright E2E，交互靠 vitest + 人工验收；
 4. 安全复查遗留 5 条（`/docs` 与 `/health` 暴露、devDependencies advisory、演示身份、存量接口 org 过滤、CSP 的 `style-src 'unsafe-inline'`）见安全报告。
+## 九、核对页原件查看（PDF.js 双栏）
+
+- 报告详情页左栏 = 原件查看器（翻页/页码/缩放），右栏 = 门禁与指标表；点指标行「第 N 页」联动跳页并尝试高亮引文；
+- 后端 `GET /api/v1/intake/reports/{id}/original`：org 校验、inline 预览、`Cache-Control: no-store`、审计 `intake.view_original`；
+- 下载默认关闭（`ALLOW_ORIGINAL_DOWNLOAD`）；不返回原文件名（防 PII 泄漏）；
+- 扫描件无文本层坐标：只跳页 + 提示整页比对，不做假高亮；
+- 验收：打开任意已解析报告 → 点「查看原件」→ 左栏出现 PDF → 点指标行「第 N 页」→ 左栏跳到该页；文本 PDF 有黄色高亮，扫描件有提示；
+- 注意：`pdfjs-dist` worker 约 1.2MB，已随 dist 打包并动态 import，不影响首屏；`npm install` 偶发网络失败需重试。

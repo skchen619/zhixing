@@ -189,6 +189,8 @@ def test_spa_csp_header(client):
     csp = response.headers.get("content-security-policy") or ""
     assert "default-src 'self'" in csp
     assert "script-src 'self'" in csp
+    # 核对页 PDF.js 需要模块 worker（自托管），CSP 只放宽 worker-src，不放宽 script-src
+    assert "worker-src 'self' blob:" in csp
 
 
 # --------------------------------------------------------------------------- #

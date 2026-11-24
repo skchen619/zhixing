@@ -230,3 +230,40 @@ code {
 .dialog textarea:focus { border-color: var(--brand-2); }
 /* 表格内的操作按钮要紧凑，别把行高撑起来 */
 .data-table .btn { padding: 4px 12px; font-size: 12px; border-radius: 7px; }
+/* ---------- 核对页双栏 + PDF 原件查看器 ---------- */
+.review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.review-pane { position: sticky; top: 12px; }
+.review-pane-card { max-height: calc(100vh - 32px); overflow: auto; }
+.pdf-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.pdf-toolbar .btn { padding: 4px 10px; font-size: 12px; }
+.pdf-page input {
+  width: 56px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px;
+  font-size: 12px; text-align: center;
+}
+.pdf-zoom { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ink-2); font-size: 12px; }
+.pdf-stage { overflow: auto; max-height: calc(100vh - 180px); }
+.pdf-canvas-wrap { position: relative; width: fit-content; }
+.pdf-canvas-wrap canvas { display: block; box-shadow: 0 2px 12px rgba(15, 35, 60, 0.12); background: #fff; }
+.pdf-hit {
+  position: absolute; pointer-events: none;
+  background: rgba(255, 208, 0, 0.38);
+  border: 1px solid rgba(196, 148, 0, 0.55);
+  border-radius: 2px;
+}
+.pdf-notice {
+  margin-top: 8px; font-size: 12px; color: #8a5a14;
+  background: #fdf6ec; border: 1px solid #f2dcc0; border-radius: 6px; padding: 6px 10px;
+}
+.pdf-empty { padding: 24px; color: var(--ink-2); font-size: 13px; }
+.pdf-empty .btn { margin-top: 10px; }
+.pdf-error { color: var(--danger); }
+@media (max-width: 1180px) {
+  .review-layout { grid-template-columns: minmax(0, 1fr); }
+  .review-pane { position: static; }
+  .pdf-stage { max-height: 60vh; }
+}

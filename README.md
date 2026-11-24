@@ -229,3 +229,13 @@ docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUC
 打卡与复评对比 → MinIO 存储后端 → Celery 异步化 → 多供应商降级 → 指标趋势与质量看板 → 权限与审计页。
 
 
+
+## 核对页原件查看（PDF.js）
+
+报告核对页左侧内嵌原件：点「查看原件」在页内加载 PDF，点指标行「第 N 页」跳到对应页；
+文本层 PDF 会尝试高亮原文引文，扫描件提示「无法精确定位，请整页比对」。
+
+- 接口：`GET /api/v1/intake/reports/{id}/original`（本机构可看、跨机构 404、inline + no-store、每次查看写审计 `intake.view_original`）
+- 下载：默认禁止，配置 `ALLOW_ORIGINAL_DOWNLOAD=true` 才返回 `attachment`；不返回原文件名（用 report_id.pdf）
+- PDF.js（`pdfjs-dist`）随 `web/dist` 自托管，worker 动态加载；CSP 只额外放宽 `worker-src 'self' blob:`
+- 审计与 PII：原件只在浏览器内存中渲染，不额外落盘、不送第三方预览服务

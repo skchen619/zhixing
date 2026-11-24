@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/client'
 import { intakeApi, planApi } from '@/api/endpoints'
 import type { MetricRow, ReportDetail } from '@/api/types'
+import PdfViewer from '@/components/PdfViewer.vue'
 import {
   GENDER_OPTIONS,
   JUDGMENT_TEXT,
@@ -45,6 +46,15 @@ const canReparseDraft = computed(
   () => detail.value?.report.status === 'extracted' && revision.value?.status === 'draft',
 )
 const duplicateNotice = computed(() => route.query.duplicate === '1')
+const originalUrl = computed(() => `/api/v1/intake/reports/${reportId}/original`)
+const viewerVisible = ref(false)
+const viewerRef = ref<InstanceType<typeof PdfViewer> | null>(null)
+
+async function openOriginal(pageNo = 1, quote?: string) {
+  viewerVisible.value = true
+  await nextTick()
+  await viewerRef.value?.goToPage(pageNo, quote)
+}
 const isEffective = computed(
   () => detail.value?.report.status === 'effective' || revision.value?.status === 'effective',
 )
@@ -198,6 +208,18 @@ async function generatePlan() {
     <div v-else-if="loadError" class="alert danger">加载失败：{{ loadError }}</div>
 
     <template v-else-if="detail">
+      <div class="review-layout">
+        <aside class="review-pane">
+          <div class="panel review-pane-card">
+            <div class="panel-title">原件</div>
+            <button v-if="!viewerVisible" class="btn primary" @click="openOriginal(1)">查看原件</button>
+            <PdfViewer v-else ref="viewerRef" :file-url="originalUrl" />
+            <div v-if="!viewerVisible" class="muted small" style="margin-top: 8px">
+              点「查看原件」在本页加载 PDF；核对指标时点「第 N 页」会跳到对应页并尝试高亮原文。
+            </div>
+          </div>
+        </aside>
+        <div class="review-body">
       <div class="page-head">
         <div>
           <h1>{{ detail.report.customer_name || '未命名客户' }}</h1>
@@ -272,7 +294,10 @@ async function generatePlan() {
 
       <template v-if="revision">
         <div class="panel">
-          <div class="panel-title">门禁 1 · 核对基础信息</div>
+          <div class="panel-title">
+            门禁 1 · 核对基础信息
+            <button class="btn ghost" style="margin-left: 8px" @click="openOriginal(1)">查看原件</button>
+          </div>
           <p class="muted small">
             姓名/性别/出生日期/年龄是档案主键，错一处会污染全链；OCR/抽取可能错，必须人工确认。
           </p>
@@ -334,7 +359,17 @@ async function generatePlan() {
                 <td><span class="tag" :class="`judge-${row.judgment}`">{{ JUDGMENT_TEXT[row.judgment] ?? row.judgment }}</span></td>
                 <td>{{ row.review_status }}</td>
                 <td>{{ Math.round((row.confidence ?? 0) * 100) }}%</td>
-                <td class="quote">{{ row.source_quote || '—' }}<span v-if="row.page_no" class="muted small">（第 {{ row.page_no }} 页）</span></td>
+                <td class="quote">
+                  {{ row.source_quote || '—' }}
+                  <button
+                    v-if="row.page_no"
+                    class="btn link"
+                    data-role="locate-original"
+                    @click="openOriginal(row.page_no, row.source_quote || undefined)"
+                  >
+                    第 {{ row.page_no }} 页
+                  </button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -362,6 +397,8 @@ async function generatePlan() {
           </div>
         </div>
       </template>
+        </div>
+      </div>
     </template>
   </div>
 </template>
