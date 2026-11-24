@@ -1,13 +1,14 @@
 # 待办总览（TODO / 交接清单）
 
-> 更新：2026-11-24。当前代码基线 `f8c3ed2`（未打 tag），测试 **pytest 167 / vitest 79 / build 通过**。
+> 更新：2026-11-24 收尾。当前基线 `c8f21a4`，tag **`v0.6.0-storage`**，测试 **pytest 177 / vitest 79 / build 通过**。
 > 各阶段细节见 `docs/HANDOVER.md` 与 `.devflow/reviews/`。
+> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6)
 
-## 0. 当前在途：minio-storage（T1–T4 已实现，流程未收尾）
+## 0. 已收尾：minio-storage（v0.6.0-storage）
 
-- [ ] `/code-review`：审查 `git diff v0.5.0-checkin..HEAD`（存储抽象、S3Storage、迁移脚本、配置）
-- [ ] `/security-scan`：S3 凭据是否进日志/错误信息、桶私有、迁移脚本误操作、`get_storage` 单例切换
-- [ ] 通过后打 tag `v0.6.0-storage`
+- [x] 代码审查：1 阻断（迁移先传后校验）+ 6 major 已修
+- [x] 安全复查：0 阻断 / 10 加固（compose 绑定/默认密码、迁移 KEY_RE、空 AK/SK 回落、TLS、Settings repr）
+- [x] tag `v0.6.0-storage`
 - [ ] 真实 MinIO 冒烟（当前环境没装 boto3、没起 MinIO）：
   `docker compose --profile storage up -d minio` → `pip install ".[s3]"` →
   `python scripts/migrate_storage_to_s3.py --apply --verify` → `.env` 切 `STORAGE_PROVIDER=s3` → 重启验证上传/解析/原件预览
@@ -62,10 +63,10 @@
 ## 6. 新会话启动指引
 
 1. 先读：`docs/TODO.md`（本文件）→ `.devflow/state.json` → `docs/HANDOVER.md`
-2. 当前基线：`git log -1`（应为 `f8c3ed2` 或其后），tag 最新 `v0.5.0-checkin`
+2. 当前基线：`git log -1`（应为 `c8f21a4` 或其后），tag 最新 `v0.6.0-storage`
 3. 验证环境：
    - `python`：`C:\Users\86159\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`
    - `PYTHONPATH`：`C:\Users\86159\Documents\deepseek-harness\default-workspace\.pylibs`
    - 前端：`cd web && npm test && npm run build`（Node/npm 已装在 D 盘；无 pnpm）
-4. 建议第一步：对在途 feature 跑 `/dev` 续作（`stage=tdd`、T1–T4 done）→ `/code-review` → `/security-scan` → tag `v0.6.0-storage`
-5. 推荐下一批：多租户权限矩阵（含存量 org 过滤）或 Celery，二选一；不要并行做两件跨模块的事
+4. 建议第一步：直接开下一批 P1（多租户权限矩阵 或 Celery），或先做真实 MinIO 冒烟
+5. 不要并行做两件跨模块的事；新 feature 按 `/dev` 走 PRD → 计划确认 → TDD → review → security → tag
