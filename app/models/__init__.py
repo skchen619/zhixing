@@ -12,7 +12,7 @@ from app.models.ops import (
     Job,
     JobStage,
 )
-from app.models.plan import Claim, Plan, PlanTask
+from app.models.plan import Claim, Plan, PlanCheckin, PlanTask
 
 __all__ = [
     "Base",
@@ -32,6 +32,7 @@ __all__ = [
     "GuidelineChunk",
     "Plan",
     "PlanTask",
+    "PlanCheckin",
     "Claim",
     "Job",
     "JobStage",

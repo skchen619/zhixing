@@ -19,14 +19,15 @@ from sqlalchemy.schema import CreateTable
 from app.models import Base
 
 ROOT = Path(__file__).resolve().parents[1]
-MIGRATION_FILE = ROOT / "alembic" / "versions" / "0001_initial.py"
+MIGRATIONS_DIR = ROOT / "alembic" / "versions"
+MIGRATION_FILES = sorted(MIGRATIONS_DIR.glob("0*.py"))
 
 # 预期表集合写死而不是 len(metadata) —— 后者会让「漏建一张表」变成永远绿的测试
 EXPECTED_TABLES = {
     "org", "app_user", "customer", "metric_dict", "field_mapping",
     "exam_report", "exam_revision", "metric_value", "doctor_note",
     "guideline", "guideline_chunk",
-    "plan", "claim", "plan_task",
+    "plan", "claim", "plan_task", "plan_checkin",
     "job", "job_stage",
     "ai_trace", "audit_log",
     "eval_case", "eval_run", "eval_result",
@@ -44,6 +45,7 @@ EXPECTED_UNIQUE_CONSTRAINTS = {
     "guideline_chunk": "uq_chunk_seq",
     "job_stage": "uq_stage_name",
     "plan_task": "uq_task_slot",
+    "plan_checkin": "uq_checkin_slot",
 }
 
 
@@ -55,9 +57,9 @@ def memory_engine():
     engine.dispose()
 
 
-def _load_migration():
+def _load_migration(path: Path):
     """按文件路径加载迁移模块：绕开 alembic.ini，才能在测试里直接驱动 upgrade/downgrade。"""
-    spec = importlib.util.spec_from_file_location("mig_0001_initial", MIGRATION_FILE)
+    spec = importlib.util.spec_from_file_location(f"mig_{path.stem}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -65,7 +67,7 @@ def _load_migration():
 
 def test_all_tables_registered():
     assert set(Base.metadata.tables) == EXPECTED_TABLES
-    assert len(Base.metadata.tables) == 21
+    assert len(Base.metadata.tables) == 22
 
 
 def test_create_all_creates_unique_constraints(memory_engine):
@@ -91,33 +93,57 @@ def test_embedding_falls_back_to_json_on_sqlite():
 
 
 def test_initial_migration_declares_revision_and_covers_every_table():
-    """迁移是「表清单」的第二份事实来源：模型漏改测试看不出来，迁移漏表必须拦住。"""
-    text = MIGRATION_FILE.read_text(encoding="utf-8")
-    assert 'revision: str = "0001_initial"' in text
-    assert "down_revision: str | None = None" in text
+    """迁移是「表清单」的第二份事实来源：模型漏改测试看不出来，迁移漏表必须拦住。
+
+    迁移可能有多份（0001 建全部表、0002 之后增量）；这里按链式顺序把每份文件都读一遍，
+    要求每张表都能在某一份升级脚本里找到建表、在某一份降级脚本里找到删表。
+    """
+    assert MIGRATION_FILES, "alembic/versions 下没有迁移文件"
+    texts = {path.stem: path.read_text(encoding="utf-8") for path in MIGRATION_FILES}
+
+    # 0001 的基础约束（后续增量迁移不复述，避免把清单拆散）
+    base = texts["0001_initial"]
+    assert 'revision: str = "0001_initial"' in base
+    assert "down_revision: str | None = None" in base
 
     # 向量列必须走 EmbeddingType(1024)，否则 PG 方言下会退化成 JSON
-    assert "from app.models.base import EmbeddingType" in text
-    assert "EmbeddingType(EMBEDDING_DIM)" in text
-    assert "EMBEDDING_DIM = 1024" in text
+    assert "from app.models.base import EmbeddingType" in base
+    assert "EmbeddingType(EMBEDDING_DIM)" in base
+    assert "EMBEDDING_DIM = 1024" in base
 
     # pgvector 相关 DDL 只在 PG 分支出现
-    assert "CREATE EXTENSION IF NOT EXISTS vector" in text
-    assert "USING hnsw (embedding vector_cosine_ops)" in text
+    assert "CREATE EXTENSION IF NOT EXISTS vector" in base
+    assert "USING hnsw (embedding vector_cosine_ops)" in base
 
+    # 迁移链必须闭环：每份（除首份）的 down_revision 等于上一份的 revision
+    files_in_order = sorted(MIGRATION_FILES)
+    import re
+
+    revisions = [
+        re.search(r'revision: str = "([^"]+)"', texts[path.stem]).group(1)  # type: ignore[union-attr]
+        for path in files_in_order
+    ]
+    for index, path in enumerate(files_in_order):
+        match = re.search(r'down_revision: str \| None = "?([^"\n]*)', texts[path.stem])
+        expected = "None" if index == 0 else revisions[index - 1]
+        assert match is not None
+        assert match.group(1) == expected, f"{path.name} 的 down_revision 应为 {expected}"
+
+    compact = {name: __import__("re").sub(r"\s+", "", text) for name, text in texts.items()}
     for table in EXPECTED_TABLES:
-        assert f'op.create_table("{table}"' in text, f"upgrade 漏建 {table}"
-        assert f'op.drop_table("{table}")' in text, f"downgrade 漏删 {table}"
+        assert any(f'op.create_table("{table}",' in text for text in compact.values()), f"upgrade 漏建 {table}"
+        assert any(f'op.drop_table("{table}")' in text for text in compact.values()), f"downgrade 漏删 {table}"
 
 
-def test_initial_migration_upgrade_matches_models_and_rolls_back():
-    """真的把迁移跑一遍：upgrade 后与模型零差异，downgrade 后不留表。"""
-    module = _load_migration()
+def test_migrations_upgrade_match_models_and_roll_back():
+    """真的把迁移链跑一遍：全部 upgrade 后与模型零差异，全部 downgrade 后不留表。"""
+    modules = [_load_migration(path) for path in sorted(MIGRATION_FILES)]
     engine = sa.create_engine("sqlite://")
 
     with engine.begin() as conn:
-        module.op = Operations(MigrationContext.configure(conn))
-        module.upgrade()
+        for module in modules:
+            module.op = Operations(MigrationContext.configure(conn))
+            module.upgrade()
 
     assert set(sa.inspect(engine).get_table_names()) == EXPECTED_TABLES
     with engine.connect() as conn:
@@ -125,8 +151,9 @@ def test_initial_migration_upgrade_matches_models_and_rolls_back():
     assert diff == [], f"迁移与模型不一致：{diff[:5]}"
 
     with engine.begin() as conn:
-        module.op = Operations(MigrationContext.configure(conn))
-        module.downgrade()
+        for module in reversed(modules):
+            module.op = Operations(MigrationContext.configure(conn))
+            module.downgrade()
 
     assert sa.inspect(engine).get_table_names() == []
     engine.dispose()

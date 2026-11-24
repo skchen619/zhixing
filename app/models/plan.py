@@ -89,3 +89,30 @@ class PlanTask(Base, TimestampMixin):
     __table_args__ = (
         sa.UniqueConstraint("plan_id", "week_no", "day_no", name="uq_task_slot"),
     )
+
+PLAN_DAYS = 28
+PLAN_CHECKIN_DONE = "done"
+PLAN_CHECKIN_SKIPPED = "skipped"
+
+
+class PlanCheckin(Base, TimestampMixin):
+    """28 天任务的执行打卡：同任务同天唯一（幂等 upsert），只允许已签发方案。"""
+
+    __tablename__ = "plan_checkin"
+
+    id: Mapped[str] = mapped_column(sa.String(40), primary_key=True, default=lambda: new_id("chk"))
+    org_id: Mapped[str] = mapped_column(sa.ForeignKey("org.id", ondelete="CASCADE"), index=True, nullable=False)
+    plan_id: Mapped[str] = mapped_column(sa.ForeignKey("plan.id", ondelete="CASCADE"), index=True, nullable=False)
+    task_id: Mapped[str] = mapped_column(sa.ForeignKey("plan_task.id", ondelete="CASCADE"), index=True, nullable=False)
+    checkin_date: Mapped[dt.date] = mapped_column(sa.Date, nullable=False)
+    status: Mapped[str] = mapped_column(sa.String(20), nullable=False, default=PLAN_CHECKIN_DONE)
+    note: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    actor_id: Mapped[str | None] = mapped_column(sa.String(40), nullable=True)
+
+    plan: Mapped["Plan"] = relationship()
+    task: Mapped["PlanTask"] = relationship()
+
+    __table_args__ = (
+        sa.UniqueConstraint("plan_id", "task_id", "checkin_date", name="uq_checkin_slot"),
+        sa.Index("ix_plan_checkin_plan_date", "plan_id", "checkin_date"),
+    )

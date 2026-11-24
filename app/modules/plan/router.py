@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_demo_user, get_org_id
 from app.models.domain import User
-from app.modules.plan import generator, policy, service
+from app.modules.plan import checkin, generator, policy, service
 
 router = APIRouter()
 
@@ -84,6 +84,36 @@ def approve(
         db, plan_id, actor_id=user.id, note=(payload.note if payload else "")
     )
     return service.get_plan(db, plan.id)
+
+
+class CheckinIn(BaseModel):
+    checkin_date: dt.date
+    status: str = Field(..., pattern="^(done|skipped)$")
+    note: str | None = Field(default=None, max_length=200)
+
+
+@router.get("/{plan_id}/checkins", summary="打卡记录 + 依从性汇总（完成/跳过/完成率）")
+def list_checkins(
+    plan_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict:
+    return checkin.get_checkins(db, plan_id, org_id=user.org_id)
+
+
+@router.post("/{plan_id}/tasks/{task_id}/checkins", summary="任务打卡（同任务同天幂等 upsert）")
+def upsert_checkin(
+    plan_id: str,
+    task_id: str,
+    payload: CheckinIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_demo_user),
+) -> dict:
+    return checkin.upsert_checkin(
+        db, plan_id, task_id,
+        org_id=user.org_id, actor_id=user.id,
+        checkin_date=payload.checkin_date, status=payload.status, note=payload.note,
+    )
 
 
 @router.post("/{plan_id}/reject", summary="退回：记录原因并作废当前版本")
