@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { planApi } from '@/api/endpoints'
-import type { PlanDetail } from '@/api/types'
+import type { CheckinsResponse, PlanDetail } from '@/api/types'
 import { claimStatusText, formatDate, planStatusText } from '@/utils/format'
 
 const route = useRoute()
+const router = useRouter()
 const planId = String(route.params.id ?? '')
 
 const plan = ref<PlanDetail | null>(null)
@@ -18,6 +19,65 @@ const note = ref('')
 const reason = ref('')
 const dialogError = ref('')
 const busy = ref(false)
+
+// ---------- 打卡（T3） ----------
+const checkins = ref<CheckinsResponse | null>(null)
+const checkinError = ref('')
+const checkinBusy = ref(false)
+const checkinDialog = ref<{ taskId: string; status: 'done' | 'skipped'; title: string } | null>(null)
+const checkinNote = ref('')
+const today = new Date().toISOString().slice(0, 10)
+
+const doneByTask = computed<Record<string, { done: number; skipped: number }>>(() => {
+  const result: Record<string, { done: number; skipped: number }> = {}
+  for (const item of checkins.value?.summary.by_task ?? []) {
+    result[item.task_id] = { done: item.done_days, skipped: item.skipped_days }
+  }
+  return result
+})
+
+const completionPercent = computed(() =>
+  Math.round((checkins.value?.summary.completion_rate ?? 0) * 100),
+)
+
+async function loadCheckins() {
+  if (!plan.value || plan.value.status !== 'approved') return
+  try {
+    checkins.value = await planApi.listCheckins(planId)
+    checkinError.value = ''
+  } catch (exc) {
+    checkinError.value = exc instanceof Error ? exc.message : String(exc)
+  }
+}
+
+function openCheckin(taskId: string, status: 'done' | 'skipped', title: string) {
+  checkinDialog.value = { taskId, status, title }
+  checkinNote.value = ''
+  checkinError.value = ''
+}
+
+async function confirmCheckin() {
+  if (!checkinDialog.value) return
+  checkinBusy.value = true
+  try {
+    await planApi.upsertCheckin(planId, checkinDialog.value.taskId, {
+      checkin_date: today,
+      status: checkinDialog.value.status,
+      note: checkinNote.value.trim() || null,
+    })
+    checkinDialog.value = null
+    await loadCheckins()
+  } catch (exc) {
+    checkinError.value = exc instanceof Error ? exc.message : String(exc)
+  } finally {
+    checkinBusy.value = false
+  }
+}
+
+function goReview() {
+  if (!plan.value) return
+  void router.push(`/customers/${plan.value.customer_id}/review`)
+}
 
 const isRefused = computed(() => !!plan.value?.refusal_reason)
 const isDraft = computed(() => plan.value?.status === 'draft')
@@ -40,6 +100,7 @@ async function load() {
   error.value = ''
   try {
     plan.value = await planApi.get(planId)
+    await loadCheckins()
   } catch (exc) {
     plan.value = null
     error.value = exc instanceof Error ? exc.message : String(exc)
@@ -104,6 +165,7 @@ async function confirmReject() {
         </div>
         <div class="page-head-actions">
           <span class="tag" :class="`tag-${plan.status}`">{{ planStatusText(plan.status) }}</span>
+          <button v-if="plan.status === 'approved'" class="btn" @click="goReview">复评对比</button>
           <a class="btn" href="/plans">返回列表</a>
         </div>
       </div>
@@ -156,6 +218,37 @@ async function confirmReject() {
         </table>
       </div>
 
+      <div v-if="plan.status === 'approved'" class="panel">
+        <div class="panel-title">
+          执行打卡与依从性
+          <span class="muted small" style="margin-left: 8px">
+            已完成 {{ checkins?.summary.done_days ?? 0 }} / {{ checkins?.summary.planned_days ?? 28 }} 天
+            · 跳过 {{ checkins?.summary.skipped_days ?? 0 }} 次
+          </span>
+        </div>
+        <div class="progress-track" data-role="checkin-progress">
+          <div class="progress-fill" :style="{ width: `${completionPercent}%` }"></div>
+        </div>
+        <div class="muted small">整体完成率 {{ completionPercent }}%（完成天数 / 28）</div>
+        <div v-if="checkinError" class="alert danger">{{ checkinError }}</div>
+
+        <div v-if="checkinDialog" class="dialog">
+          <div class="dialog-title">
+            {{ checkinDialog.status === 'done' ? '标记完成' : '标记跳过' }}：{{ checkinDialog.title }}
+          </div>
+          <textarea
+            v-model="checkinNote"
+            data-role="checkin-note"
+            rows="2"
+            placeholder="备注（可选，例如：今天走了 8000 步）"
+          ></textarea>
+          <div class="gate-actions">
+            <button class="btn primary" :disabled="checkinBusy" @click="confirmCheckin">确认打卡（{{ today }}）</button>
+            <button class="btn ghost" @click="checkinDialog = null">取消</button>
+          </div>
+        </div>
+      </div>
+
       <div class="panel">
         <div class="panel-title">28 天任务计划（{{ plan.tasks.length }} 条）</div>
         <div v-if="!plan.tasks.length" class="muted">没有任务（拒答方案不产出计划）。</div>
@@ -168,6 +261,17 @@ async function confirmReject() {
                 <td class="muted" style="width: 88px">{{ task.domain }}</td>
                 <td>{{ task.title }}</td>
                 <td class="muted small">{{ task.detail }}</td>
+                <td v-if="plan.status === 'approved'" style="width: 200px; white-space: nowrap">
+                  <span class="muted small" style="margin-right: 6px">
+                    完成 {{ doneByTask[task.id]?.done ?? 0 }}
+                  </span>
+                  <button class="btn link" data-role="checkin-done" @click="openCheckin(task.id, 'done', task.title)">
+                    完成
+                  </button>
+                  <button class="btn link" data-role="checkin-skip" @click="openCheckin(task.id, 'skipped', task.title)">
+                    跳过
+                  </button>
+                </td>
               </tr>
             </tbody>
           </table>

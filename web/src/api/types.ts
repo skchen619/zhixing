@@ -100,6 +100,7 @@ export interface ClaimRow {
 }
 
 export interface PlanTaskRow {
+  id: string
   week_no: number
   day_no: number
   scheduled_date: string | null
@@ -187,4 +188,76 @@ export interface GuidelineRow {
   org_id: string | null
   chunk_count: number
   effective_date: string | null
+}
+
+export interface CheckinRow {
+  id: string
+  plan_id: string
+  task_id: string
+  checkin_date: string
+  status: 'done' | 'skipped' | string
+  note: string | null
+  actor_id: string | null
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface CheckinSummary {
+  planned_days: number
+  done_days: number
+  skipped_days: number
+  completion_rate: number
+  by_task: { task_id: string; done_days: number; skipped_days: number }[]
+}
+
+export interface CheckinsResponse {
+  items: CheckinRow[]
+  summary: CheckinSummary
+}
+
+export interface ReviewTrendPoint {
+  revision_id: string
+  report_id: string
+  report_date: string | null
+  value_num: number | null
+  unit: string
+  judgment: string
+  ref_low: number | null
+  ref_high: number | null
+}
+
+export interface ReviewTrend {
+  customer_id: string
+  customer_name: string
+  series: Record<string, ReviewTrendPoint[]>
+  metrics: Record<string, { name_cn: string }>
+  revisions: { revision_id: string; report_id: string; report_date: string | null }[]
+}
+
+export type ReviewTrendKind = 'improved' | 'worsened' | 'flat' | 'new' | 'missing' | 'unknown'
+
+export interface ReviewDiffItem {
+  metric_code: string
+  name_cn: string
+  unit: string
+  before: number | null
+  after: number | null
+  delta: number | null
+  before_judgment: string | null
+  after_judgment: string | null
+  ref_low: number | null
+  ref_high: number | null
+  trend: ReviewTrendKind
+  reason: string
+}
+
+export interface ReviewDiff {
+  available: boolean
+  customer_id: string
+  customer_name?: string
+  reason?: string
+  rule?: string
+  base?: { revision_id: string; report_id: string; report_date: string | null }
+  latest?: { revision_id: string; report_id: string; report_date: string | null }
+  items: ReviewDiffItem[]
 }

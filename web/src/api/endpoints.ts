@@ -1,6 +1,9 @@
 /** 后端端点的类型化封装：页面只调这里，不直接拼 URL。 */
 import { api } from './client'
 import type {
+  CheckinsResponse,
+  ReviewDiff,
+  ReviewTrend,
   AnswerabilityResult,
   DashboardOverview,
   GuidelineRow,
@@ -62,6 +65,16 @@ export const planApi = {
     const params = new URLSearchParams({ query })
     return api.get(`/api/v1/plans/answerability?${params}`)
   },
+  listCheckins(planId: string): Promise<CheckinsResponse> {
+    return api.get(`/api/v1/plans/${planId}/checkins`)
+  },
+  upsertCheckin(
+    planId: string,
+    taskId: string,
+    payload: { checkin_date: string; status: 'done' | 'skipped'; note?: string | null },
+  ) {
+    return api.post(`/api/v1/plans/${planId}/tasks/${taskId}/checkins`, payload)
+  },
 }
 
 export const kbApi = {
@@ -79,5 +92,17 @@ export const kbApi = {
 export const dashboardApi = {
   overview(): Promise<DashboardOverview> {
     return api.get('/api/v1/dashboard/overview')
+  },
+}
+
+export const reviewApi = {
+  metricTrend(customerId: string, codes?: string[]): Promise<ReviewTrend> {
+    const params = new URLSearchParams()
+    if (codes && codes.length) params.set('codes', codes.join(','))
+    const suffix = params.toString() ? `?${params}` : ''
+    return api.get(`/api/v1/customers/${customerId}/metric-trend${suffix}`)
+  },
+  diff(customerId: string): Promise<ReviewDiff> {
+    return api.get(`/api/v1/customers/${customerId}/review-diff`)
   },
 }

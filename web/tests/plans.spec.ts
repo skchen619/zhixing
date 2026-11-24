@@ -45,9 +45,9 @@ function detail(overrides: Record<string, unknown> = {}) {
         metric_refs: [], evidence_chunk_ids: [], status: 'needs_human', min_similarity: null, reject_reason: null },
     ],
     tasks: [
-      { week_no: 1, day_no: 1, scheduled_date: '2026-09-08', domain: 'diet', title: '主食替换为全谷物',
+      { id: 'tsk_1', week_no: 1, day_no: 1, scheduled_date: '2026-09-08', domain: 'diet', title: '主食替换为全谷物',
         detail: '依据：主食替换为全谷物', metric_codes: ['TG'], claim_id: 'clm_1', status: 'pending' },
-      { week_no: 1, day_no: 2, scheduled_date: '2026-09-09', domain: 'exercise', title: '30 分钟快走',
+      { id: 'tsk_2', week_no: 1, day_no: 2, scheduled_date: '2026-09-09', domain: 'exercise', title: '30 分钟快走',
         detail: '通用任务', metric_codes: [], claim_id: null, status: 'pending' },
     ],
     approved_by: null, approved_at: null, created_at: '2026-11-23T10:00:00',

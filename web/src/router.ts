@@ -23,6 +23,12 @@ export const routes = [
         component: () => import('./pages/PlanDetailPage.vue'),
         meta: { title: '方案详情' },
       },
+      {
+        path: 'customers/:id/review',
+        name: 'review',
+        component: () => import('./pages/ReviewPage.vue'),
+        meta: { title: '复评对比' },
+      },
       { path: 'guidelines', name: 'guidelines', component: () => import('./pages/GuidelinesPage.vue'), meta: { title: '指南库' } },
       {
         path: ':pathMatch(.*)*',

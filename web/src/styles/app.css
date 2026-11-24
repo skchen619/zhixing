@@ -267,3 +267,17 @@ code {
   .review-pane { position: static; }
   .pdf-stage { max-height: 60vh; }
 }
+/* ---------- 打卡进度 + 复评趋势 ---------- */
+.progress-track {
+  height: 10px; background: #eef2f6; border-radius: 999px; overflow: hidden; margin: 8px 0 6px;
+}
+.progress-fill { height: 100%; background: linear-gradient(90deg, #2f7d5b, #4aa87a); border-radius: 999px; transition: width 0.3s; }
+.tag.trend-improved { background: #e9f6ee; color: var(--ok); border-color: #cfe9da; }
+.tag.trend-worsened { background: #fbeaea; color: var(--danger); border-color: #f0cccc; }
+.tag.trend-flat { background: #f2f4f7; color: var(--ink-2); border-color: #e1e7ee; }
+.tag.trend-new { background: #eef5fc; color: var(--brand-2); border-color: #cfe2f6; }
+.tag.trend-missing { background: #fdf0df; color: #7a4a12; border-color: #f2dcc0; }
+.tag.trend-unknown { background: #f2f4f7; color: var(--ink-2); border-color: #e1e7ee; }
+.delta-down { color: var(--ok); font-weight: 600; }
+.delta-up { color: var(--danger); font-weight: 600; }
+.review-table td.strong { font-weight: 600; }
