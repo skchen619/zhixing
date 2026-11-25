@@ -20,6 +20,7 @@ from app.core.audit import log_audit
 from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
 from app.core.jobs import get_or_create_job
+from app.core.queue import enqueue_report_parse
 from app.core.storage import get_storage
 from app.models.base import utcnow
 from app.models.domain import Customer
@@ -37,7 +38,7 @@ from app.models.intake import (
     ExamRevision,
     MetricValue,
 )
-from app.models.ops import STAGE_PENDING, Job, JobStage
+from app.models.ops import JOB_QUEUED, JOB_RUNNING, STAGE_PENDING, Job, JobStage
 from app.modules.intake import rules
 from app.modules.intake.extractor import load_spec_map
 from app.modules.intake.pipeline import AUTO_CUSTOMER_NOTE, MIN_METRICS, parse_report_job
@@ -89,16 +90,40 @@ def create_report(
     if existing is not None:
         job = db.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
         job = job if job is not None else _find_job(db, existing)
+        if settings.task_mode == "celery" and job is not None and job.status == JOB_QUEUED:
+            # 上传成功但上次投递失败/消息丢失时，重传同一文件允许补投；任务按 job 认领保持幂等
+            enqueue_report_parse(job.id)
+            db.expire_all()
         # OCR 是网络依赖，失败概率高于旧的纯本地解析；幂等命中一份 failed 报告时，
         # 如果失败原因是可重试的（未启用 OCR / 调用失败 / 识别为空），就地把失败阶段重跑一遍，
         # 而不是让用户对着「重新上传重试」的文案反复上传却永远拿到同一份失败记录。
         if existing.status == REPORT_FAILED and existing.error_code in RETRYABLE_ERROR_CODES and job is not None:
             # 有上限：OCR 是付费调用，重传同一失败文件不能无限触发重跑（防自己把自己烧爆）
             attempts = max((stage.attempts for stage in _stage_list(job)), default=0)
-            if settings.task_mode == "inline" and attempts < 1 + settings.max_reparse_attempts:
-                parse_report_job(db, job)
-                db.commit()
-                db.refresh(existing)
+            if attempts < 1 + settings.max_reparse_attempts:
+                if settings.task_mode == "inline":
+                    parse_report_job(db, job)
+                    db.commit()
+                    db.refresh(existing)
+                elif settings.task_mode == "celery":
+                    reset = db.execute(
+                        update(Job)
+                        .where(
+                            Job.id == job.id,
+                            Job.status.notin_([JOB_QUEUED, JOB_RUNNING]),
+                        )
+                        .values(
+                            status=JOB_QUEUED,
+                            error_code=None,
+                            finished_at=None,
+                            started_at=None,
+                            message=None,
+                        )
+                    )
+                    if reset.rowcount:
+                        db.commit()
+                        enqueue_report_parse(job.id)
+                        db.expire_all()
             return existing, job, False
         return existing, job, False
 
@@ -141,9 +166,13 @@ def create_report(
         return existing, _find_job(db, existing), False
 
     if settings.task_mode == "inline":
-        # 骨架期同步执行（零依赖、演示即所得）；task_mode=celery 时真实实现只投递消息，
-        # 这里不 import celery，避免没装依赖的环境直接崩。
+        # 骨架期同步执行（零依赖、演示即所得）
         parse_report_job(db, job)
+    else:
+        # celery：落库后投递；投递失败抛 503，report/job 保持 queued 供重传补投
+        enqueue_report_parse(job.id)
+        # eager 测试/极快 worker 下，请求 session 里可能还缓存 report=uploaded，过期后让详情重新读
+        db.expire_all()
     return report, job, True
 
 
@@ -160,6 +189,17 @@ def _find_job(db: Session, report: ExamReport) -> Job | None:
         .order_by(Job.created_at.desc())
         .limit(1)
     )
+
+
+def _ensure_no_active_parse(db: Session, report: ExamReport) -> None:
+    """worker 正在解析/排队时，人工不能推进门禁，否则会被 handle_extract 写回 extracted。"""
+    job = _find_job(db, report)
+    if job is not None and job.status in {JOB_QUEUED, JOB_RUNNING}:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            "解析任务正在排队或执行中，请等待完成后再操作",
+            409,
+        )
 
 
 def _resolve_customer(db: Session, *, org_id: str, customer_id: str | None,
@@ -225,6 +265,7 @@ def confirm_basic(db: Session, report_id: str, *, org_id: str, actor_id: str,
        人工应该在「新建报告/补录」流程里处理，而不是硬推门禁。
     """
     report = _get_report(db, report_id, org_id=org_id)
+    _ensure_no_active_parse(db, report)
     if report.status == REPORT_FAILED:
         raise AppError(
             ErrorCode.INVALID_STATE,
@@ -319,6 +360,7 @@ def review_metrics(db: Session, report_id: str, *, org_id: str, actor_id: str,
     也不能让两个人静默覆盖对方的修改（医疗数据上这是事故级问题）。
     """
     report = _get_report(db, report_id, org_id=org_id)
+    _ensure_no_active_parse(db, report)
     revision = _latest_revision(db, report)
     if revision is None:
         raise AppError(ErrorCode.INVALID_STATE, "报告还没有解析结果，无法核对指标")
@@ -395,6 +437,7 @@ def confirm_effective(db: Session, report_id: str, *, org_id: str, actor_id: str
     不能因为后续改指标就悄悄改变已签发内容的含义。
     """
     report = _get_report(db, report_id, org_id=org_id)
+    _ensure_no_active_parse(db, report)
     if report.status == REPORT_FAILED:
         raise AppError(
             ErrorCode.INVALID_STATE,
@@ -840,7 +883,19 @@ def reparse_report(db: Session, report_id: str, *, org_id: str,
     job = _find_job(db, report)
     if job is None:
         raise AppError(ErrorCode.INVALID_STATE, "该报告没有解析任务，无法重新解析")
+    if settings.task_mode == "celery" and job.status in {JOB_QUEUED, JOB_RUNNING}:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            "解析任务正在排队或执行中，请等待完成后再重试",
+            409,
+        )
     revision = _latest_revision(db, report)
+    attempts = max((stage.attempts for stage in _stage_list(job)), default=0)
+    if attempts >= 1 + settings.max_reparse_attempts:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            f"重新解析次数已达上限（{settings.max_reparse_attempts} 次），请转人工录入",
+        )
     if report.status == REPORT_FAILED:
         if report.error_code not in RETRYABLE_ERROR_CODES:
             raise AppError(
@@ -860,27 +915,73 @@ def reparse_report(db: Session, report_id: str, *, org_id: str,
             ErrorCode.INVALID_STATE,
             f"只有解析失败、或尚未确认的已抽取报告支持重新解析（当前状态 {report.status}）",
         )
-    attempts = max((stage.attempts for stage in _stage_list(job)), default=0)
-    if attempts >= 1 + settings.max_reparse_attempts:
-        raise AppError(
-            ErrorCode.INVALID_STATE,
-            f"重新解析次数已达上限（{settings.max_reparse_attempts} 次），请转人工录入",
+    before_audit = {
+        "status": report.status,
+        "error_code": report.error_code,
+        "attempts": attempts,
+    }
+    if settings.task_mode == "celery":
+        job_status_before = job.status
+        job_error_before = job.error_code
+        reset = db.execute(
+            update(Job)
+            .where(
+                Job.id == job.id,
+                Job.status.notin_([JOB_QUEUED, JOB_RUNNING]),
+            )
+            .values(
+                status=JOB_QUEUED,
+                error_code=None,
+                finished_at=None,
+                started_at=None,
+                message=None,
+            )
         )
-    if settings.task_mode != "inline":
-        raise AppError(ErrorCode.INVALID_STATE, "当前任务模式不是 inline，重新解析请通过任务队列触发")
-
-    log_audit(
-        db,
-        org_id=report.org_id,
-        actor_id=actor_id,
-        action="intake.reparse",
-        object_type="exam_report",
-        object_id=report.id,
-        before={"status": report.status, "error_code": report.error_code, "attempts": attempts},
-        after={"reparsed": True},
-    )
-    db.commit()
-    parse_report_job(db, job)
-    db.commit()
+        if reset.rowcount == 0:
+            db.rollback()
+            raise AppError(
+                ErrorCode.INVALID_STATE,
+                "解析任务正在排队或执行中，请等待完成后再重试",
+                409,
+            )
+        db.commit()
+        # 先投递成功再写审计：投递失败时不能留下「已重解析/已排队」的成功痕迹
+        try:
+            enqueue_report_parse(job.id)
+        except Exception:
+            # 恢复原状态，避免 job 卡在 queued 后既不能重解析、又没有消息可消费
+            db.execute(
+                update(Job)
+                .where(Job.id == job.id, Job.status == JOB_QUEUED)
+                .values(status=job_status_before, error_code=job_error_before)
+            )
+            db.commit()
+            raise
+        log_audit(
+            db,
+            org_id=report.org_id,
+            actor_id=actor_id,
+            action="intake.reparse",
+            object_type="exam_report",
+            object_id=report.id,
+            before=before_audit,
+            after={"reparsed": True, "queued": True},
+        )
+        db.commit()
+        db.expire_all()
+    else:
+        log_audit(
+            db,
+            org_id=report.org_id,
+            actor_id=actor_id,
+            action="intake.reparse",
+            object_type="exam_report",
+            object_id=report.id,
+            before=before_audit,
+            after={"reparsed": True, "queued": False},
+        )
+        db.commit()
+        parse_report_job(db, job)
+        db.commit()
     db.refresh(report)
     return get_report_detail(db, report.id, org_id=org_id)

@@ -44,3 +44,4 @@ class ErrorCode:
     STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE"  # 对象存储不可用（网络/权限），不是"原件丢失"
     JOB_FAILED = "JOB_FAILED"
     JOB_DUPLICATE = "JOB_DUPLICATE"
+    JOB_QUEUE_UNAVAILABLE = "JOB_QUEUE_UNAVAILABLE"  # 任务队列/broker 不可用（503）

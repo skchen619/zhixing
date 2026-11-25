@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     # 任务执行：inline（同步，零依赖）| celery（需要 Redis）
     task_mode: str = "inline"
     redis_url: str = "redis://localhost:6379/0"
+    # worker 崩溃/机器重启后，running 超过该秒数的 job 允许被重新认领（默认 1h，与 Redis visibility 同量级）
+    celery_stale_after_seconds: int = Field(default=3600, gt=0)
 
     # 模型
     llm_provider: str = "fake"  # fake | qwen
@@ -84,6 +86,14 @@ class Settings(BaseSettings):
     # 健康检查运维面令牌：空 = 仅本机/testclient；非空 = 必须带 X-Health-Token，且不进 repr/日志
     health_token: str = Field(default="", repr=False)
     log_level: str = "INFO"
+
+    @field_validator("task_mode")
+    @classmethod
+    def _validate_task_mode(cls, value: str) -> str:
+        value = (value or "").strip().lower()
+        if value not in {"inline", "celery"}:
+            raise ValueError("TASK_MODE 只支持 inline 或 celery")
+        return value
 
     @field_validator("health_token")
     @classmethod
