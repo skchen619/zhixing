@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { ApiError } from '@/api/client'
@@ -30,6 +30,7 @@ const isReviewer = computed(() => session.role === 'reviewer')
 const detail = ref<ReportDetail | null>(null)
 const loading = ref(false)
 const loadError = ref('')
+const pollError = ref('')
 const actionError = ref('')
 const busy = ref('')
 const mustRefresh = ref(false)
@@ -47,6 +48,33 @@ const drafts = reactive<Record<string, string>>({})
 const revision = computed(() => detail.value?.current_revision ?? null)
 const metrics = computed<MetricRow[]>(() => revision.value?.metrics ?? [])
 const job = computed(() => detail.value?.job ?? null)
+const JOB_ACTIVE = new Set(['queued', 'running'])
+const jobActive = computed(() => !!job.value && JOB_ACTIVE.has(job.value.status))
+const jobStatusLabel = computed(() => {
+  switch (job.value?.status) {
+    case 'queued': return '解析排队中'
+    case 'running': return '解析执行中'
+    case 'succeeded': return '解析完成'
+    case 'failed': return '解析失败'
+    default: return job.value?.status ?? ''
+  }
+})
+let pollTimer: number | undefined
+let disposed = false
+function stopPolling() {
+  if (pollTimer !== undefined) {
+    window.clearTimeout(pollTimer)
+    pollTimer = undefined
+  }
+}
+function schedulePoll() {
+  stopPolling()
+  if (disposed || !jobActive.value || loadError.value) return
+  pollTimer = window.setTimeout(() => {
+    pollTimer = undefined
+    void load(true)
+  }, 2000)
+}
 const isFailed = computed(() => detail.value?.report.status === 'failed')
 // 已抽取但还没被人工确认（draft）的旧报告：允许按当前规则重跑（旧规则可能少抽基础信息）
 const canReparseDraft = computed(
@@ -77,10 +105,12 @@ const ocrPages = computed(() => {
   return Number(stage?.checkpoint?.ocr_pages ?? 0)
 })
 
-function sync(data: ReportDetail) {
+function sync(data: ReportDetail, preserveDrafts = false) {
+  const previousRevisionId = detail.value?.current_revision?.id
   detail.value = data
   const rev = data.current_revision
   if (!rev) return
+  if (preserveDrafts && previousRevisionId === rev.id) return
   basic.name = rev.basic.name ?? ''
   basic.gender = rev.basic.gender || 'unknown'
   basic.birth_date = rev.basic.birth_date ?? ''
@@ -90,20 +120,37 @@ function sync(data: ReportDetail) {
   }
 }
 
-async function load() {
-  loading.value = true
-  loadError.value = ''
-  mustRefresh.value = false
+async function load(silent = false) {
+  if (disposed) return
+  if (!silent) {
+    loading.value = true
+    loadError.value = ''
+    mustRefresh.value = false
+  }
+  pollError.value = ''
   try {
-    sync(await intakeApi.getReport(reportId))
+    sync(await intakeApi.getReport(reportId), silent)
   } catch (exc) {
-    loadError.value = exc instanceof Error ? exc.message : String(exc)
+    if (silent) {
+      // 自动刷新失败不替换整页，保留旧详情并继续下一次轮询
+      pollError.value = '自动刷新失败，正在重试…'
+    } else {
+      loadError.value = exc instanceof Error ? exc.message : String(exc)
+    }
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
+    if (!disposed) schedulePoll()
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  stopPolling()
+})
 
 function fail(exc: unknown, prefix = '') {
   if (exc instanceof ApiError && exc.status === 409) {
@@ -215,6 +262,7 @@ async function generatePlan() {
     <div v-else-if="loadError" class="alert danger">加载失败：{{ loadError }}</div>
 
     <template v-else-if="detail">
+      <div v-if="pollError" class="alert info">{{ pollError }}</div>
       <div class="review-layout">
         <aside class="review-pane">
           <div class="panel review-pane-card">
@@ -248,7 +296,7 @@ async function generatePlan() {
 
       <div v-if="actionError" class="alert danger">
         {{ actionError }}
-        <button v-if="mustRefresh" class="btn ghost" @click="load">刷新</button>
+        <button v-if="mustRefresh" class="btn ghost" @click="load()">刷新</button>
       </div>
 
       <div v-if="job" class="panel stage-panel">
@@ -265,7 +313,7 @@ async function generatePlan() {
           </span>
         </div>
         <div class="muted small">
-          job <code>{{ job.id }}</code> · {{ job.status }}
+          job <code>{{ job.id }}</code> · <span class="tag" :class="`tag-${job.status}`">{{ jobStatusLabel }}</span>
           <span v-if="job.error_code"> · 错误码 <code>{{ job.error_code }}</code></span>
         </div>
       </div>
@@ -287,7 +335,7 @@ async function generatePlan() {
       <div v-if="isFailed" class="alert danger">
         <strong>解析失败：{{ detail.report.error_code }}</strong>
         <div class="small">{{ errorHint(detail.report.error_code) }}</div>
-        <button v-if="canReparse" class="btn ghost" :disabled="busy === 'reparse'" @click="reparse">
+        <button v-if="canReparse" class="btn ghost" :disabled="busy === 'reparse' || jobActive" @click="reparse">
           {{ busy === 'reparse' ? '重新解析中…' : '重新解析' }}
         </button>
         <span v-else class="muted small">重新解析需咨询师操作</span>
@@ -300,7 +348,7 @@ async function generatePlan() {
             适用于「旧版本抽取、基础信息没填全」的已抽取草稿；重跑会重新解析 PDF 并生成新的底稿。
           </div>
         </div>
-        <button v-if="canReparse" class="btn" :disabled="busy === 'reparse'" @click="reparse">
+        <button v-if="canReparse" class="btn" :disabled="busy === 'reparse' || jobActive" @click="reparse">
           {{ busy === 'reparse' ? '重新解析中…' : '按当前规则重新解析' }}
         </button>
         <span v-else class="muted small">重新解析需咨询师操作</span>
@@ -327,7 +375,7 @@ async function generatePlan() {
             <label>体检日期<input v-model="basic.report_date" type="date" /></label>
           </div>
           <div class="gate-actions">
-            <button v-if="canReview" class="btn primary" :disabled="!!busy || gate1Done" @click="confirmBasic">
+            <button v-if="canReview" class="btn primary" :disabled="!!busy || gate1Done || jobActive" @click="confirmBasic">
               {{ gate1Done ? '基础信息已确认' : '确认基础信息' }}
             </button>
             <span v-else class="muted small">审核角色只读，确认基础信息需咨询师操作</span>
@@ -389,7 +437,7 @@ async function generatePlan() {
             </tbody>
           </table>
           <div class="gate-actions">
-            <button v-if="canReview" class="btn primary" :disabled="!!busy" @click="saveMetrics">
+            <button v-if="canReview" class="btn primary" :disabled="!!busy || jobActive" @click="saveMetrics">
               {{ busy === 'metrics' ? '保存中…' : '保存核对结果' }}
             </button>
             <span v-else class="muted small">审核角色只读，指标纠偏需咨询师操作</span>
@@ -403,7 +451,7 @@ async function generatePlan() {
             全部指标核对完（待审 0）才能生效；生效会切 effective 指针并冻结快照，之后只能新建修订。
           </p>
           <div class="gate-actions">
-            <button v-if="canReview" class="btn primary" :disabled="!gate3Enabled || !!busy" @click="confirmEffective">
+            <button v-if="canReview" class="btn primary" :disabled="!gate3Enabled || !!busy || jobActive" @click="confirmEffective">
               {{ isEffective ? '本修订已生效' : '确认生效' }}
             </button>
             <button v-if="isEffective && canGenerate" class="btn" :disabled="busy === 'plan'" @click="generatePlan">

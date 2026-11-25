@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const pushMock = vi.fn()
 const routeMock: { params: Record<string, string>; path: string; query: Record<string, string> } = {
@@ -327,5 +327,117 @@ describe('岗位显隐（T6）', () => {
 
     expect(labels.some((text) => text.includes('确认基础信息'))).toBe(true)
     expect(labels.some((text) => text.includes('保存核对结果'))).toBe(true)
+  })
+})
+
+describe('Celery 轮询（T3）', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  function detailWithJob(status: string) {
+    const base = detail()
+    return { ...base, job: { ...base.job, status } }
+  }
+
+  it('queued/running 每 2s 拉取，succeeded 后停止', async () => {
+    vi.useFakeTimers()
+    getReportMock
+      .mockResolvedValueOnce(detailWithJob('queued'))
+      .mockResolvedValueOnce(detailWithJob('running'))
+      .mockResolvedValueOnce(detailWithJob('succeeded'))
+
+    const wrapper = mount(ReportDetailPage)
+    await flushPromises()
+
+    expect(getReportMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('解析排队中')
+
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(getReportMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('解析执行中')
+
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(getReportMock).toHaveBeenCalledTimes(3)
+    expect(wrapper.text()).toContain('解析完成')
+
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(getReportMock).toHaveBeenCalledTimes(3)
+    wrapper.unmount()
+  })
+
+  it('组件卸载后不再轮询', async () => {
+    vi.useFakeTimers()
+    getReportMock.mockResolvedValue(detailWithJob('queued'))
+
+    const wrapper = mount(ReportDetailPage)
+    await flushPromises()
+    expect(getReportMock).toHaveBeenCalledTimes(1)
+
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(6000)
+
+    expect(getReportMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('解析进行中禁用人工门禁按钮', async () => {
+    const base = detail()
+    getReportMock.mockResolvedValue({ ...base, job: { ...base.job, status: 'queued' } })
+    const wrapper = await mountReady()
+
+    for (const label of ['确认基础信息', '保存核对结果', '确认生效']) {
+      const button = wrapper.findAll('button').find((item) => item.text().includes(label))
+      expect(button, label).toBeTruthy()
+      expect(button!.attributes('disabled'), label).toBeDefined()
+    }
+  })
+
+  it('静默轮询失败保留详情、显示提示并继续', async () => {
+    vi.useFakeTimers()
+    getReportMock
+      .mockResolvedValueOnce(detailWithJob('queued'))
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(detailWithJob('running'))
+
+    const wrapper = mount(ReportDetailPage)
+    await flushPromises()
+    expect(wrapper.text()).toContain('原件')
+
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.text()).toContain('自动刷新失败')
+    expect(wrapper.text()).toContain('原件')
+
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(getReportMock).toHaveBeenCalledTimes(3)
+    expect(wrapper.text()).toContain('解析执行中')
+    expect(wrapper.text()).not.toContain('自动刷新失败')
+    wrapper.unmount()
+  })
+
+  it('轮询请求未返回时卸载，返回后也不再排下一次', async () => {
+    vi.useFakeTimers()
+    let resolveSecond: ((value: ReturnType<typeof detail>) => void) | undefined
+    getReportMock
+      .mockResolvedValueOnce(detailWithJob('queued'))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveSecond = resolve
+      }))
+
+    const wrapper = mount(ReportDetailPage)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(getReportMock).toHaveBeenCalledTimes(2)
+
+    wrapper.unmount()
+    resolveSecond?.(detailWithJob('succeeded'))
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(6000)
+
+    expect(getReportMock).toHaveBeenCalledTimes(2)
   })
 })
