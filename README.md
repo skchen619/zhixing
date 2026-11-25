@@ -84,8 +84,8 @@ python scripts/eval_citation.py --dataset data/eval/base --limit 5  # 端到端�
 python scripts/eval_external.py  # 外部版式巡检（默认跑课程包 15 份别的报告，验证不是只认自家格式）
 python scripts/cost_report.py    # 成本/延迟报表（按任务类型聚合 ai_trace）
 python scripts/smoke_e2e.py      # 一条命令跑通「上传→门禁→检索→方案→签发→评测」
-pytest -q                        # 后端测试（265 个，离线可跑）
-cd web && npm test               # 前端测试（100 个，vitest）
+pytest -q                        # 后端测试（281 个，离线可跑）
+cd web && npm test               # 前端测试（105 个，vitest）
 ```
 
 ## 实测基线（`LLM_PROVIDER=qwen`，qwen-plus + text-embedding-v3，20 条评测用例）
@@ -170,7 +170,7 @@ templates/     Jinja2 模板（base + 6 个页面）
 static/       样式与原生 JS（app.css 一套变量主题 + 5 个页面脚本）
 alembic/       迁移脚本
 scripts/       引导、造数据、跑评测、预检、成本报表
-tests/         pytest（265 个，全部离线可跑）
+tests/         pytest（281 个，全部离线可跑）
 docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUCT_MAP.md（功能图）/ HANDOVER.md（交接摘要）
 ```
 
@@ -224,12 +224,12 @@ docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUC
 - 抽取支持「行式排版」「竖排表格」「扫描件 OCR」三类版式（外部 15 份实测 **15/15** 可自动解析：13 份文本 + 2 份扫描件）；
   扫描件走 `qwen-vl-ocr`（150dpi、单次待识别 ≤20 页），**页图只在内存不落盘**；识别失败明确报
   `OCR_UNAVAILABLE / OCR_FAILED / OCR_EMPTY / OCR_PAGE_LIMIT` 转人工，不做假 OCR；
-- `task_mode=celery` 的异步执行路径只留了开关，未实现 worker（骨架期默认 inline 同步执行，方便本地调试）；
+- `task_mode=celery` 时报告解析走 Celery worker（v0.10，Redis broker）；默认 inline 同步执行，方便本地调试；
 - 未做等保、未接 HIS/体检系统真实接口（`external_id` / `field_mapping` 的数据结构已预留）。
 
 ## P1 路线
 
-打卡与复评对比 → MinIO 存储后端 → **多租户权限矩阵（已完成）** → Celery 异步化 → 多供应商降级 → 指标趋势与质量看板 → 权限与审计页。
+打卡与复评对比 → MinIO 存储后端 → **多租户权限矩阵（已完成）** → **Celery 异步化（已完成）** → SSO/OAuth → 多供应商降级 → 指标趋势与质量看板 → 权限与审计页。
 
 
 
@@ -323,3 +323,27 @@ python scripts/migrate_storage_to_s3.py --apply --verify
 - **health 运维面**：`/health` 公开；`/health/deps`、`/health/workers` 在 `HEALTH_TOKEN` 非空时必须带
   `X-Health-Token`（至少 16 字符，1–15 字符会启动失败；首尾空白去除；恒定时间比较），为空时仅允许本机与测试客户端。
   反向代理部署请配 token（不信任 `X-Forwarded-For`）。
+
+## Celery 异步解析（v0.10）
+
+默认 `TASK_MODE=inline`（同步、零依赖）。需要上传不阻塞时切队列：
+
+```powershell
+# 0) 装队列依赖（已装可跳过）
+pip install -e ".[queue]"
+# 1) Redis（WSL 或 docker compose 二选一）
+wsl -d Ubuntu -u root -e systemctl start redis-server     # 或 docker compose up -d redis
+# 2) 启动 worker（Windows 必须 --pool=solo；celery 不在 PATH 时用 python -m celery）
+python -m celery -A app.core.celery_app worker --loglevel=INFO --pool=solo
+# 3) .env 改 TASK_MODE=celery 并重启 API
+```
+
+> 依赖装在共享 `.pylibs` 时，先设 `$env:PYTHONPATH` 指向它，并用同一个 Python 解释器跑 `python -m celery`。
+
+- 只把报告解析（上传/重解析）放队列；指南入库、评测仍同步。
+- 上传/重解析返回 job `queued`；worker 按 job 条件认领（queued→running），重复投递只执行一次；
+  失联 worker 的 running job 超过 `CELERY_STALE_AFTER_SECONDS`（默认 3600）可被重新认领。
+- 投递失败（Redis 不可用）返回 `503 JOB_QUEUE_UNAVAILABLE`，报告/job 保留 queued，重传同一文件可补投；
+  broker 挂时投递会先耗数秒连接超时再转 503，不是无限等待。
+- 前端报告详情在 queued/running 时每 2s 轮询，终态停止。
+- 回滚：`.env` 改回 `TASK_MODE=inline` 并重启，停 worker；无数据库迁移。

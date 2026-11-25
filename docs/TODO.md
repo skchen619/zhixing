@@ -1,8 +1,8 @@
 # 待办总览（TODO / 交接清单）
 
-> 更新：2026-11-24 收尾。当前基线 `f282aa2` / tag `v0.8.0-rate-limit`（复评审计完成后计划 `v0.9.0-ops`），测试 **pytest 265 / vitest 100 / build 通过**。
+> 更新：2026-11-25 收尾。当前基线 `1b11822` / tag `v0.9.0-ops`（Celery 完成后计划 `v0.10.0-celery`），测试 **pytest 281 / vitest 105 / build 通过**。
 > 各阶段细节见 `docs/HANDOVER.md` 与 `.devflow/reviews/`。
-> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6) → multi-tenant-rbac(V0.7) → api-rate-limit(V0.8) → review-audit-ops-auth(V0.9)
+> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6) → multi-tenant-rbac(V0.7) → api-rate-limit(V0.8) → review-audit-ops-auth(V0.9) → celery-async(V0.10)
 
 ## 0. 已收尾：minio-storage（v0.6.0-storage）
 
@@ -15,7 +15,8 @@
 
 ## 1. P1 产品能力（按价值排序）
 
-- [ ] **Celery 异步任务**：解析/OCR/向量化从 `TASK_MODE=inline` 改队列（`app/core/jobs.py` 已是 stage 框架，接 celery 主要改投递与 worker）
+- [x] **Celery 异步任务**（v0.10）：报告解析/重解析走队列（`app/core/celery_app.py` + `intake/tasks.py`），
+  投递失败 503 保留 queued，任务条件认领，前端详情 2s 轮询；默认仍 inline。指南入库/评测仍同步
 - [x] **多租户权限矩阵**（v0.7）：角色（咨询师/审核/管理员）+ **存量接口按 id 取对象补 org 过滤**（安全报告 H4/A1；已修）；
   详见 README「多租户与权限矩阵」、HANDOVER 第十二节；遗留：`X-User-Email` 可伪造（SSO 仍 P1）
 - [ ] **原件水印**：PDF 预览/导出叠加「机构+操作人+时间」（安全报告 H3 预留了钩子位）

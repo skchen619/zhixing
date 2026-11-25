@@ -9,7 +9,7 @@
 **知衡 · 检后健康干预平台**：体检报告（含扫描件）→ 指标结构化 → 四道人工门禁 → 可溯源干预方案 + 28 天计划。
 核心约束：**AI 只出底稿，人点确认才生效；每条建议必须能指回指南条款，没有依据就拒答。**
 
-- 后端 265 个 pytest + 前端 100 个 vitest 全绿（离线可跑，SQLite + fake 模型）
+- 后端 281 个 pytest + 前端 105 个 vitest 全绿（离线可跑，SQLite + fake 模型）
 - 前端已迁移到 Vue 3 SPA（`web/`）；旧 Jinja2 页面保留在 `/legacy/*` 作回滚兜底
 - 构建校验：compileall 0 错、全包导入、alembic 迁移 22 表与 ORM 一一对应
 - 真实模型实测（qwen-plus + text-embedding-v3 + qwen-vl-ocr）：外部 15 份真实版式报告 **15/15** 可解析（含 2 份扫描件）
@@ -172,3 +172,18 @@ npm run dev            # 开发：5173，/api 代理到 8000
   （至少 16 字符，1–15 字符启动失败；去空白、按 bytes 做 `secrets.compare_digest`），为空时只允许 loopback/testclient/testserver。
 - 反向代理下 `request.client.host` 是代理 IP，必须配 `HEALTH_TOKEN`；不信任 `X-Forwarded-For`。
 - 未做：审计查询页/去重/保留期、docs 登录、SSO。
+
+## 十五、Celery 异步解析（v0.10）
+
+- `app/core/celery_app.py`：Redis broker、无 result backend、`task_acks_late`、`worker_prefetch_multiplier=1`；
+  job 表是唯一状态源；`CELERY_STALE_AFTER_SECONDS`（默认 3600，与 Redis visibility timeout 同量级）用于回收失联 worker 的 running job。
+- `app/modules/intake/tasks.py#parse_report_task`：按 job id 条件认领 queued（或超时 running）；重复投递 rowcount=0
+  直接返回；pipeline 之前的异常兜底标 failed 并落 running stage。
+- 上传/重解析在 `TASK_MODE=celery` 时只落库+投递；投递失败 `503 JOB_QUEUE_UNAVAILABLE`，job 保留 queued，
+  重传同一文件可补投；重解析不再 422；queued/running 时重解析返回 409。broker 故障时投递约数秒后 503（连接超时）。
+- 解析排队/执行中，人工门禁（确认基础信息/核对指标/确认生效）返回 409，避免 worker 把状态写回 extracted。
+- 前端报告详情 queued/running 每 2s 轮询，终态/卸载停止。
+- 启动：先 `pip install -e ".[queue]"`；`python -m celery -A app.core.celery_app worker --loglevel=INFO --pool=solo`
+  （Windows 必须 solo）；Redis 可用 WSL（`systemctl start redis-server`）或 compose `redis`。
+- 回滚：`TASK_MODE=inline` + 重启；无迁移。
+- 已知限制：Redis 丢消息/job 表可重投但不承诺绝不丢；SQLite 多写需单 worker；长任务 visibility timeout 未调优。
