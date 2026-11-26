@@ -24,7 +24,7 @@ def _ensure_import_path() -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="生成知衡合成评测集（固定 seed 可复跑）")
+    parser = argparse.ArgumentParser(description="生成智行合成评测集（固定 seed 可复跑）")
     parser.add_argument("--out", default="data/eval/base",
                         help="输出目录（相对项目根），默认 data/eval/base")
     parser.add_argument("--extraction", type=int, default=20, help="抽取用例条数（每份 PDF 一条）")

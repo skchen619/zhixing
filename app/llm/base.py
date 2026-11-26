@@ -69,13 +69,11 @@ class BaseLLM:
             "\n\n只输出一个 JSON 对象，不要解释、不要 markdown 代码块。"
             f"JSON Schema:\n{json.dumps(schema.model_json_schema(), ensure_ascii=False)}"
         )
-        last_error: Exception | None = None
         for attempt in range(max_retries + 1):
             result = self.chat(user + hint, system)
             try:
                 return schema.model_validate_json(_strip_code_fence(result.text)), result
             except (ValidationError, ValueError) as exc:
-                last_error = exc
                 if attempt >= max_retries:
                     raise StructuredOutputError(f"结构化输出解析失败: {exc}", result.text) from exc
         raise StructuredOutputError("结构化输出解析失败", "")  # pragma: no cover

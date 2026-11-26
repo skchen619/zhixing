@@ -31,6 +31,8 @@ from app.modules.intake.schemas import (
 
 # 兜底抽取的置信度上限：模型给的字段一律按「待人工核对」处理
 LLM_CONFIDENCE = 0.6
+# 单条引文上限：OCR 可能把整页当一行，模型也可能直接抄整页；过长引文既不可读也无法核对
+MAX_QUOTE_CHARS = 300
 
 _SYSTEM_PROMPT = (
     "你是体检报告结构化抽取助手。只做抽取：不诊断、不补全、不猜测、不改写医生结论。"
@@ -247,7 +249,8 @@ def _validate_llm_metrics(
         except (TypeError, ValueError):
             page_no = 0
         quote = str(raw.get("source_quote") or "").strip()
-        if not quote:
+        if not quote or len(quote) > MAX_QUOTE_CHARS:
+            # 空引文/整页引文都不接受：无法定位到原文行，人工核对会被一屏文字淹没
             continue
         located = _locate_quote(quote, normalized_pages, page_no)
         if located is None:

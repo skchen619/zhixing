@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from app.core import storage as storage_module
 from app.core.config import settings
 from app.core.storage import LocalStorage, get_storage, reset_storage
 

@@ -27,6 +27,10 @@ os.environ["RATE_LIMIT_ENABLED"] = "true"
 os.environ["APP_ENV"] = "dev"
 os.environ["ENABLE_API_DOCS"] = "true"
 os.environ["HEALTH_TOKEN"] = ""
+# 现有 276 个测试用 X-User-Email 切演示身份；本地登录专项测试自己 monkeypatch 成 session
+os.environ["AUTH_MODE"] = "demo"
+os.environ["SESSION_SECRET"] = "test-session-secret-at-least-32-chars"
+os.environ["DEMO_PASSWORD"] = "test-demo-password"
 
 import pytest  # noqa: E402
 

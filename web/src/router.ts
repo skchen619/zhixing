@@ -1,8 +1,15 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 import AppShell from './layouts/AppShell.vue'
+import { useSessionStore } from './stores/session'
 
 export const routes = [
+  {
+    path: '/login',
+    name: 'login',
+    component: () => import('./pages/LoginPage.vue'),
+    meta: { title: '登录' },
+  },
   {
     path: '/',
     component: AppShell,
@@ -43,4 +50,18 @@ export const routes = [
 export const router = createRouter({
   history: createWebHistory(),
   routes,
+})
+
+router.beforeEach(async (to) => {
+  const session = useSessionStore()
+  if (!session.initialized) {
+    await session.loadMe()
+  }
+  if (to.name === 'login') {
+    return session.user ? { path: '/' } : true
+  }
+  if (!session.user) {
+    return { path: '/login', query: { redirect: to.fullPath } }
+  }
+  return true
 })

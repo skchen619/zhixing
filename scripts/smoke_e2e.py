@@ -27,8 +27,8 @@ from app.core.bootstrap import bootstrap_all  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.core.db import SessionLocal  # noqa: E402
 from app.core.seed import seed_demo_guideline, seed_metric_dict  # noqa: E402
-from app.models import Customer, ExamReport, ExamRevision, Org, User  # noqa: E402
-from app.models.intake import REV_EFFECTIVE, REPORT_EXTRACTED  # noqa: E402
+from app.models import Org, User  # noqa: E402
+from app.models.intake import REPORT_EXTRACTED, REV_EFFECTIVE  # noqa: E402
 
 
 def step(title: str) -> None:

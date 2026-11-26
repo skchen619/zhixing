@@ -207,13 +207,13 @@ def test_rate_limited_logs_warning_without_pii(caplog, monkeypatch):
 # --------------------------------------------------------------------------- #
 # T2：四个端点的 HTTP 行为（数据构造复用 factories / 真实 storage）
 # --------------------------------------------------------------------------- #
+from factories import make_plan, make_report  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
 
 from app.core.storage import get_storage  # noqa: E402
 from app.models.domain import Customer  # noqa: E402
 from app.models.ops import AuditLog  # noqa: E402
 from app.models.plan import PlanCheckin, PlanTask  # noqa: E402
-from factories import make_plan, make_report  # noqa: E402
 
 
 def _report_with_file(db, org_id: str):

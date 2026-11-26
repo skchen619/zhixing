@@ -78,7 +78,13 @@ run_stages(db, job, {"parse_pdf": handle_parse, "extract": handle_extract, "vali
 def parse_report_job(db: Session, job: Job) -> None
     """执行 job 的 3 个阶段：parse_pdf → extract → validate，把抽取结果写成 ExamRevision(draft) + MetricValue。"""
 
-# app/modules/intake/service.py
+# app/modules/intake/service.py（facade；实现按用例拆分）
+#   constants.py 门禁白名单/可重试错误码/job 完成状态
+#   common.py   共享查询/展示/快照 helper（依赖 models/core/rules/extractor）
+#   reads.py    详情/原件/列表
+#   lifecycle.py 创建/删除/重解析/_resolve_customer
+#   review.py   三门禁
+#   dashboard.py 看板统计
 def create_report(db, *, org_id, customer_id: str | None, filename: str, data: bytes,
                   report_date=None, source_system="upload") -> tuple[ExamReport, Job, bool]
     """幂等：同 org 下同 sha256 的报告已存在时直接返回旧的 (report, job, created=False)。"""

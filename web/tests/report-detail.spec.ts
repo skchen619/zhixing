@@ -105,6 +105,16 @@ function failedDetail() {
   }
 }
 
+/** 门禁 1 已确认：门禁 2/3 的用例从这里开始。 */
+function confirmedDetail() {
+  const base = detail()
+  return {
+    ...base,
+    revisions: [{ ...base.revisions[0], status: 'confirmed' }],
+    current_revision: { ...base.current_revision, status: 'confirmed' },
+  }
+}
+
 beforeEach(() => {
   viewerMocks.goToPage.mockReset()
   routeMock.query = {}
@@ -179,7 +189,8 @@ describe('报告核对页', () => {
   })
 
   it('门禁 2 改值后按「纠偏」提交，未改的按「采纳」，且都带 row_version', async () => {
-    reviewMetricsMock.mockResolvedValue(detail())
+    getReportMock.mockResolvedValue(confirmedDetail())
+    reviewMetricsMock.mockResolvedValue(confirmedDetail())
     const wrapper = await mountReady()
 
     const inputs = wrapper.findAll('input[data-role="metric-value"]')
@@ -205,6 +216,7 @@ describe('报告核对页', () => {
 
 
   it('指标值被清空时拒绝提交，不会静默按 0 纠偏', async () => {
+    getReportMock.mockResolvedValue(confirmedDetail())
     const wrapper = await mountReady()
     const inputs = wrapper.findAll('input[data-role="metric-value"]')
     await inputs[0].setValue('')
@@ -258,6 +270,7 @@ describe('报告核对页', () => {
     expect(wrapper.text()).toContain('此前已上传')
   })
   it('乐观锁冲突（409）提示刷新而不是静默失败', async () => {
+    getReportMock.mockResolvedValue(confirmedDetail())
     reviewMetricsMock.mockRejectedValue(new ApiError(409, 'INVALID_STATE', '该指标已被他人修改，请刷新'))
     const wrapper = await mountReady()
 
@@ -270,6 +283,7 @@ describe('报告核对页', () => {
   })
 
   it('待审未清零时门禁 3 禁用；清零后可生效并生成方案', async () => {
+    getReportMock.mockResolvedValue(confirmedDetail())
     const wrapper = await mountReady()
     const gate3Button = () =>
       wrapper.findAll('button').find((button) => button.text().includes('确认生效'))
@@ -380,6 +394,24 @@ describe('Celery 轮询（T3）', () => {
     await vi.advanceTimersByTimeAsync(6000)
 
     expect(getReportMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('失败报告的三级门禁按钮都禁用', async () => {
+    const base = detail()
+    getReportMock.mockResolvedValue({
+      ...base,
+      report: { ...base.report, status: 'failed', error_code: 'EXTRACTION_FAILED' },
+      job: { ...base.job, status: 'failed', error_code: 'EXTRACTION_FAILED' },
+      current_revision: { ...base.current_revision, status: 'draft' },
+    })
+    const wrapper = await mountReady()
+
+    for (const label of ['确认基础信息', '保存核对结果', '确认生效']) {
+      const button = wrapper.findAll('button').find((item) => item.text().includes(label))
+      expect(button, label).toBeTruthy()
+      expect(button!.attributes('disabled'), label).toBeDefined()
+    }
+    expect(wrapper.find('.metric-scroll').exists()).toBe(true)
   })
 
   it('解析进行中禁用人工门禁按钮', async () => {

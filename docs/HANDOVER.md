@@ -1,16 +1,16 @@
 # 交接摘要（HANDOVER）
 
-> 一页纸版本：给未来的自己 / 面试官 / 接手的人。当前交付点见 `git tag`（最新 `v0.6.0-storage`；权限矩阵完成后计划 `v0.7.0-rbac`）。
+> 一页纸版本：给未来的自己 / 面试官 / 接手的人。当前交付点见 `git tag`（最新 `v0.11.0-oidc`：本地登录、OIDC、Docker、E2E、质量门禁与前端收口）。
 > 更细的文档：`README.md`（能力与用法）、`docs/CONTRACTS.md`（模块契约）、
 > `docs/EVAL.md`（指标口径与天花板）、`docs/PRODUCT_MAP.md`（能力地图）。
 
 ## 一、现在是什么状态
 
-**知衡 · 检后健康干预平台**：体检报告（含扫描件）→ 指标结构化 → 四道人工门禁 → 可溯源干预方案 + 28 天计划。
+**智行 · 检后健康干预平台**：体检报告（含扫描件）→ 指标结构化 → 四道人工门禁 → 可溯源干预方案 + 28 天计划。
 核心约束：**AI 只出底稿，人点确认才生效；每条建议必须能指回指南条款，没有依据就拒答。**
 
-- 后端 281 个 pytest + 前端 105 个 vitest 全绿（离线可跑，SQLite + fake 模型）
-- 前端已迁移到 Vue 3 SPA（`web/`）；旧 Jinja2 页面保留在 `/legacy/*` 作回滚兜底
+- 后端 301 个 pytest + 前端 113 个 vitest 全绿（离线可跑，SQLite + fake 模型）
+- 前端：Vue 3 SPA（`web/`），FastAPI 只托管构建产物 `/` 与 `/assets`；旧版 Jinja2 已删除
 - 构建校验：compileall 0 错、全包导入、alembic 迁移 22 表与 ORM 一一对应
 - 真实模型实测（qwen-plus + text-embedding-v3 + qwen-vl-ocr）：外部 15 份真实版式报告 **15/15** 可解析（含 2 份扫描件）
 
@@ -18,7 +18,7 @@
 
 ```bash
 python -m venv .venv && .venv\Scripts\activate
-pip install -e ".[dev]"
+pip install -e ".[dev,queue]"
 python scripts/dev_bootstrap.py          # 建演示机构/指标字典/示例指南
 cd web && npm install && npm run build   # 前端构建（首次/前端改动后）
 uvicorn app.main:app --reload --port 8000
@@ -58,15 +58,15 @@ uvicorn app.main:app --reload --port 8000
 
 ## 六、必须知道的遗留项
 
-1. **演示身份 `X-User-Email` 可伪造**——角色矩阵已接，但只保证「合法身份不越权」，不抗伪造；真实 SSO/OAuth 仍是 P1（原「按 id 取对象无 org 过滤」已在 v0.7 修掉）；
+1. **演示模式可伪造**：`AUTH_MODE=demo` 仍用 `X-User-Email`，仅供离线测试/本地演示；默认 `session` 是邮箱+密码+HttpOnly Cookie，`oidc` 走企业 IdP；真实 IdP 联调仍是 P1；
 2. rawtext 里是明文 PII，没有保留期/加密策略；
 3. OCR 文本进 extractor prompt 的间接提示词注入面（现有 quote 校验 + 人工门禁限制危害）；
-4. `pyproject.toml` 有 `[tool.ruff]` 配置但 dev 依赖里没有 ruff（工具链缺口）；
-5. 产品图 docx（`output/知衡-产品功能图与流程图.docx`）停留在 OCR 接入之前（写着「扫描件 P1」「59 tests」），仓库里的 `docs/PRODUCT_MAP.md` 才是最新的。
+4. ~~`pyproject.toml` 有 `[tool.ruff]` 配置但 dev 依赖里没有 ruff~~（已由 §十七 质量门禁修掉）；
+5. 产品图 docx（`output/智行-产品功能图与流程图.docx`）停留在 OCR 接入之前（写着「扫描件 P1」「59 tests」），仓库里的 `docs/PRODUCT_MAP.md` 才是最新的。
 
 ## 七、P1（按优先级）
 
-打卡/复评闭环 → MinIO 存储 → 多租户与权限矩阵（已完成） → Celery 异步化 → SSO/OAuth → CI 回归门禁。
+打卡/复评闭环 → MinIO 存储 → 多租户与权限矩阵（已完成） → Celery 异步化（已完成） → CI 回归门禁（已完成） → SSO/OAuth。
 
 ## 八、前端（Vue 3 SPA）速查
 
@@ -74,20 +74,20 @@ uvicorn app.main:app --reload --port 8000
 cd web
 npm install            # 首次
 npm run build          # 产出 web/dist；FastAPI 自动托管 / 与 /assets（构建产物不入库）
-npm test               # vitest（79 例）
+npm test               # vitest（112 例）
 npm run dev            # 开发：5173，/api 代理到 8000
 ```
 
 - 构建失败提示 `esbuild ... Access is denied`：已通过 `vite.config.ts` 固定 `ESBUILD_TMPDIR=web/.tmp` 解决；
-- 没构建时 `/` 返回 503（带提示），`/reports` 等旧链接会 307 回 `/legacy/*`；
-- 旧版页面在 `/legacy/*`：只作回滚兜底，链接仍指根路径（有构建时回 SPA，无构建时靠 307）。
+- 没构建时 `/` 返回 503（带提示）；`/legacy/*` 已删除，访问返回 404；
 
 ### 前端改版的已知遗留
 
 1. 上传「重复文件」提示会随跳转消失（应改成 `?duplicate=1` 在详情页展示横幅）；
 2. 列表接口一次拉 200 条、无分页（报告数 >500 前补）；
 3. 没有 Playwright E2E，交互靠 vitest + 人工验收；
-4. 安全复查遗留 5 条（`/docs` 与 `/health` 暴露、devDependencies advisory、演示身份、存量接口 org 过滤、CSP 的 `style-src 'unsafe-inline'`）见安全报告。
+4. 安全复查遗留：demo 模式仍可伪造 `X-User-Email`（默认关闭）、devDependencies advisory、CSP `style-src 'unsafe-inline'`；
+   `/docs`/`/health` 暴露、存量接口 org 过滤已分别在 v0.9/v0.7 收口。
 ## 九、核对页原件查看（PDF.js 双栏）
 
 - 报告详情页左栏 = 原件查看器（翻页/页码/缩放），右栏 = 门禁与指标表；点指标行「第 N 页」联动跳页并尝试高亮引文；
@@ -137,19 +137,19 @@ npm run dev            # 开发：5173，/api 代理到 8000
 - 服务端强制：写接口 `require_role(...)` → `403 PERMISSION_DENIED`；前端 `web/src/utils/permissions.ts` 只做显隐。
 - 机构隔离：`get_report_detail / confirm_basic / review_metrics / confirm_effective / open_original / reparse_report /
   get_plan / approve_plan / reject_plan / get_guideline_detail` 全部要求 `org_id`；跨机构与不存在统一 404；
-  公共指南（`org_id IS NULL`）可读不可写；旧版 `/legacy/*` 页面也按演示机构过滤。
-- `GET /api/v1/me`：`{email, name, role, role_label, org_id, org_name}`；SPA 顶栏显示岗位 + 演示身份切换
+  公共指南（`org_id IS NULL`）可读不可写。
+- `GET /api/v1/me`：`{email, name, role, role_label, org_id, org_name, auth_mode}`；SPA 顶栏显示岗位，session 模式显示退出登录，demo 模式保留身份切换
   （`manager@example.com` / `consultant@example.com` / `reviewer@example.com`，与后端 `DEMO_ROLE_USERS` 必须同步）。
 - 第二机构 `demo-b` + `tenantb-admin@example.com` 也由 bootstrap seed，用于现场演示跨机构 404；SPA 切换器仍只列 demo 三角色。
-- `is_active=false` → 403（含旧版 `/legacy/*` 页面；旧版 `_demo_user` 也校验）；未知邮箱 → 404。
+- `is_active=false` → 403；未知邮箱 → 404。
 - 指南唯一约束改为 `(org_id, title, version)`（`0004_guideline_org_unique`），两家机构可导入同名同版指南；
   幂等 job key 也带 org（`guideline:{org}:{title}:{version}`）。
-- PDF.js 原件请求带 `X-User-Email`，审计 actor 与跨机构校验按当前身份。
+- PDF.js 原件请求带 HttpOnly 会话 Cookie；审计 actor 与跨机构校验按当前登录身份。
 - 迁移：`0003_user_roles`（`health_manager` → `consultant`，downgrade 有损）、`0004_guideline_org_unique`；
   SQLite `create_all` 路径由 `bootstrap.normalize_legacy_roles()` 兜底旧角色。
 - `0004` 降级遇到「跨机构同名同版本指南」会**显式拒绝**（不静默删数据），回滚优先恢复备份；
   公共指南（`org_id=NULL`）的唯一性由 `ingest_guideline` 的应用查询保证，DB 唯一约束对 NULL 不生效。
-- 已知遗留：`X-User-Email` 可伪造（H5，SSO 是 P1）；评测是全局数据，所以只给管理员；
+- 已知遗留：真实 IdP 未联调（OIDC 代码已实现）；demo 模式仍可伪造头（默认关闭）；评测是全局数据，所以只给管理员；
   平台公共指南仍只能由 seed/脚本维护（接口不允许写公共指南）。
 
 ## 十三、接口限流（v0.8）
@@ -160,7 +160,7 @@ npm run dev            # 开发：5173，/api 代理到 8000
   404/403 优先、429 不写审计/不写打卡/不返回复评数据；429 只记一条 warning 日志（user id/category/retry_after，无 PII）。
 - 配置：`RATE_LIMIT_ENABLED` 与四个 `RATE_LIMIT_*`；0/负数启动报错；每测试前重置限流器。
 - 前端：PDF 原件遇到 429 显示「请求太频繁」；打卡/复评直接展示后端中文 message。
-- 局限：多 worker 各自计数（限额 × 进程数）；`X-User-Email` 可伪造；分布式/按 IP 限流另立 feature。
+- 局限：多 worker 各自计数（限额 × 进程数）；限流按进程内存，分布式限流另立 feature。
 
 ## 十四、复评审计与运维面（v0.9）
 
@@ -187,3 +187,77 @@ npm run dev            # 开发：5173，/api 代理到 8000
   （Windows 必须 solo）；Redis 可用 WSL（`systemctl start redis-server`）或 compose `redis`。
 - 回滚：`TASK_MODE=inline` + 重启；无迁移。
 - 已知限制：Redis 丢消息/job 表可重投但不承诺绝不丢；SQLite 多写需单 worker；长任务 visibility timeout 未调优。
+
+## 十六、intake service 拆分（2026-11-25）
+
+- `app/modules/intake/service.py` 从工作区 pre-split 的约 1137 行降为 **31 行 facade**，只做 re-export
+  （HEAD 里是 987 行；1137 行包含此前未提交的删除/指标排序改动）；
+- 实现按用例拆分：
+  - `constants.py`：门禁白名单 / 可重试错误码 / job 完成状态（唯一来源）
+  - `common.py`：共享查询 / 展示 / 快照 helper（依赖 models/core/rules/extractor，不依赖 pipeline）
+  - `reads.py`：`get_report_detail`、`open_original`、`list_reports`
+  - `lifecycle.py`：`create_report`、`delete_report`、`reparse_report`、`_resolve_customer`
+  - `review.py`：`confirm_basic` / `review_metrics` / `confirm_effective`
+  - `dashboard.py`：`metrics_summary`
+- 依赖方向：`common ← reads/lifecycle/review/dashboard ← service`，另有 `lifecycle → reads`，无循环 import；
+- router / scripts / tests 的公开调用仍走 `service`；少数测试为了 patch 存储 seam 直接 import `reads/lifecycle/common`，不是 API 变化；
+- 验证：pytest 276 / vitest 109 / build / compileall 全绿。
+
+## 十七、质量门禁（2026-11-25）
+
+- **Ruff**：只开 `E4/E7/E9/F/I`（import/未定义/未使用/排序），`ruff check app tests scripts` 0 错误；
+  B/UP/RUF 等风格规则另立 feature，不做全仓 `ruff format`。
+- **覆盖率**：pytest-cov 只统计 `app/`，当前 **84.92%**，`pyproject.toml` 门槛 **80%**（约 4.9 点缓冲）。
+- **CI**：`.github/workflows/ci.yml` 增加 `ruff check` 与
+  `pytest --cov=app --cov-report=term-missing`（阈值由 pyproject 的 `fail_under=80` 统一控制）；本地命令与 CI 一致。
+- 清理了 182 条 lint：176 条自动修（F401/I001），5 条 F841、1 条 E402 手工修。
+- 未做：前端 ESLint、Codecov、B/UP/RUF 全量规则。
+
+## 十八、Playwright E2E（2026-11-25）
+
+- `web/e2e/smoke.spec.ts` 5 个浏览器冒烟：未登录跳登录、登录后侧边栏/四路由、上传 PDF→详情→PDF.js canvas、reviewer 登录角色徽章；
+- `web/playwright.config.ts` 的 `webServer` 调 `scripts/e2e_server.py`：独立 `var/e2e.db` + fake/inline + `bootstrap(reset=True)`，不碰 `var/dev.db`；端口 8100；
+- CI 只装 chromium 并跑 `npm run test:e2e`；失败时 `upload-artifact` 保留 `web/test-results` / `web/playwright-report`，本地 trace/screenshot 已 gitignore；
+- 本机若已有 Chrome，可用 `PLAYWRIGHT_CHANNEL=chrome` 跳过浏览器下载；CI 仍用 Playwright chromium。
+- 未做：真实 MinIO 冒烟、生产级部署（K8s/反向代理）。
+
+## 十九、Docker（2026-11-26）
+
+- 多阶段 `Dockerfile`：`node:22-slim` 构建 `web/dist` → `python:3.12-slim` 运行；运行时只带 dist，不带 Node/前端源码；
+- 非 root `appuser`（uid 10001）；`/app/var` 预创建并 chown，compose `appdata` 卷持久化 SQLite/storage；
+- `compose` 默认环境：`APP_ENV=prod`、`AUTH_MODE=session`、`DATABASE_URL=sqlite:////app/var/dev.db`、fake LLM/OCR、inline；
+  `SESSION_SECRET`/`DEMO_PASSWORD` 必须由部署者注入（compose `${VAR:?}`，缺省启动失败）；
+  镜像本身默认仍是 dev + docs 开 + OCR auto，安全默认值由 compose/CI 显式传入；
+- 容器范围：只带 SQLite/fake/inline 运行依赖；PG/Celery/S3 需要额外 extras，不在默认镜像；
+- 本机验证：`docker build -t zhixing:dev .` 成功；容器 `/health` 200、`/` 返回智行 SPA、`/assets/*` 200；
+  以容器地址跑 Playwright 4 条，全部通过；`/app/var` 命名卷 owner 为 appuser；
+- CI 独立 `docker` job：build → run → health/首页 → 失败打日志；不推送镜像；
+- 未做：镜像瘦身（当前 ~727MB）、registry/K8s、PG 自动切换；Python 依赖未锁版本（`pymupdf>=1.24`
+  当前解析到 2.x，会拉 onnxruntime 等大依赖），clean build 版本不完全可复现。
+
+## 二十、本地账号登录（2026-11-26）
+
+- `AUTH_MODE=session`（默认）：`POST /api/v1/auth/login` 校验邮箱+scrypt 密码，写 HttpOnly `zhixing_session`
+  Cookie（HMAC-SHA256，7 天，token 含 `uid/iat/epoch`）；`/auth/logout` 递增 `user.session_epoch` 清 Cookie，
+  服务端旧 token 立即失效；未登录业务接口 401。
+- `AUTH_MODE=demo`：保留 `X-User-Email`，仅供 pytest/本地演示；三种模式（session/demo/oidc）由 `app/api/deps.py` 分支。
+- `app_user.password_hash`（Alembic 0005）+ `session_epoch`（0006）；bootstrap 给演示账号补默认 `DEMO_PASSWORD`
+  hash，已有 hash 不重置；改已有库密码用 `scripts/set_password.py`（会注销旧会话）。
+- 生产 `APP_ENV=prod` 配置校验：必须 `AUTH_MODE=session|oidc`、随机 `SESSION_SECRET`≥32、非默认 `DEMO_PASSWORD`；
+  compose 用 `${SESSION_SECRET:?}` / `${DEMO_PASSWORD:?}`，不提供公开默认。
+- 登录按 `IP+email` 限流（10/min），未知邮箱也执行 dummy scrypt 并同样计数；登录页不展示默认密码。
+- 前端 `/login` + 路由守卫 + session store + 退出；session 模式隐藏演示身份切换。
+- Docker/compose 默认 session，`SESSION_SECRET`/`DEMO_PASSWORD` 显式注入；容器内登录+E2E 验证。
+- 未做：真实 IdP 联调、SAML、MFA、找回密码、服务端 session 表、完整 CSRF token；Cookie 依赖 SameSite=Lax。
+
+## 二十一、通用 OIDC SSO（2026-11-26）
+
+- `AUTH_MODE=oidc`：`app/core/oidc.py` 做 Discovery + Authorization Code + PKCE S256 + state/nonce +
+  JWKS 验签（PyJWT，算法白名单 RS256/ES256）；成功后复用 `zhixing_session` Cookie。
+- 只允许已存在本地用户按 email 登录（不自动 provisioning）；未知/停用/重复 email → `/login?error=oidc_user_not_found`。
+- `/auth/config` 公开返回 `{auth_mode, provider_name, login_url}`；oidc 模式 `LoginPage` 只显示 SSO 按钮。
+- `AUTH_MODE=oidc` 时本地 `POST /auth/login` 返回 400；session/demo 模式不回归。
+- `oidc` extra：`PyJWT[crypto]`；Dockerfile 安装 `.[oidc]`，CI 安装 `.[dev,queue,oidc]`。
+- 未接真实 IdP：测试用 fake discovery/JWKS/签名；部署者需配置 `OIDC_ISSUER`/`CLIENT_ID`/`REDIRECT_URI` 并联调。
+- 未做：SAML、自动角色映射、refresh token、RP-initiated logout。
+- 已知迁移边界：老 PG 库中非演示用户的 `password_hash=NULL` 无法登录，需用 `scripts/set_password.py` 设置。

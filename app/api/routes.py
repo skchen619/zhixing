@@ -1,6 +1,7 @@
 """API 路由汇总。各业务模块自带 router，这里只做挂载。"""
 from fastapi import APIRouter
 
+from app.api.auth import router as auth_router
 from app.api.me import router as me_router
 from app.modules.dashboard import router as dashboard_router
 from app.modules.eval.router import router as eval_router
@@ -11,6 +12,7 @@ from app.modules.review.router import router as review_router
 
 api_router = APIRouter(prefix="/api/v1")
 
+api_router.include_router(auth_router, tags=["auth"])
 api_router.include_router(me_router, tags=["me"])
 api_router.include_router(intake_router, prefix="/intake", tags=["intake"])
 api_router.include_router(kb_router, prefix="/kb", tags=["kb"])

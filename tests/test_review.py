@@ -202,10 +202,10 @@ def test_diff_unit_mismatch_is_unknown_without_delta(db, org_id):
 
 def test_two_uploads_same_person_merge_to_one_customer(db, org_id):
     """同一客户上传两次体检：抽到同名后应合并到同一个客户，否则复评永远没有两次修订。"""
-    import sys
+
+    from test_intake import REPORT_TEXT, _render_pdf
 
     from app.modules.intake import service as intake
-    from test_intake import REPORT_TEXT, _render_pdf
 
     def variant(marker: str) -> bytes:
         return _render_pdf(REPORT_TEXT.replace("SYN-EXAM-20260901-001", marker))
@@ -236,10 +236,10 @@ def test_sync_customer_does_not_merge_homonym_with_different_birth(db, org_id):
     """同名不同出生日期不能合并（保护同名人 A/B 的档案不被混在一起）。"""
     from types import SimpleNamespace
 
-    from app.modules.intake.pipeline import _sync_customer_from_draft
     from app.models.base import utcnow
     from app.models.domain import Customer
     from app.models.intake import ExamReport
+    from app.modules.intake.pipeline import _sync_customer_from_draft
 
     existing = Customer(
         org_id=org_id, name="张伟", gender="male", birth_date=dt.date(1988, 3, 12),
@@ -270,10 +270,10 @@ def test_sync_customer_does_not_merge_when_existing_birth_missing(db, org_id):
     """本次抽到生日、老客户生日为空时也不合并（宁可多一份档案，也不混人）。"""
     from types import SimpleNamespace
 
-    from app.modules.intake.pipeline import _sync_customer_from_draft
     from app.models.base import utcnow
     from app.models.domain import Customer
     from app.models.intake import ExamReport
+    from app.modules.intake.pipeline import _sync_customer_from_draft
 
     existing = Customer(
         org_id=org_id, name="李娜", gender="female", birth_date=None,

@@ -3,6 +3,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
 var/
 data/eval/
 .env
@@ -20,5 +23,7 @@ web/node_modules/
 web/dist/
 web/.vite/
 web/coverage/
+web/test-results/
+web/playwright-report/
 # 前端构建时 esbuild 的临时目录（部分 Windows 环境下系统 Temp 删不掉，用本地目录更稳）
 web/.tmp/

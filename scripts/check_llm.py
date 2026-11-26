@@ -26,7 +26,6 @@ if hasattr(sys.stdout, "reconfigure"):
 from pydantic import BaseModel, Field  # noqa: E402
 
 from app.core.config import settings  # noqa: E402
-from app.llm.base import approx_tokens  # noqa: E402
 from app.llm.registry import get_llm  # noqa: E402
 
 # 域内：应该能检索到依据（指南里有对应条款）

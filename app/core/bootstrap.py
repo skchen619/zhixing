@@ -6,9 +6,10 @@ SQLite 开发模式为了「零依赖跑起来」，启动时 create_all，两�
 """
 from __future__ import annotations
 
-from sqlalchemy import select, update
+from sqlalchemy import inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
 
+from app.core.auth import hash_password
 from app.core.config import settings
 from app.core.db import SessionLocal, engine
 from app.core.roles import DEMO_ROLE_USERS, ROLE_ADMIN, ROLE_CONSULTANT
@@ -24,6 +25,15 @@ def ensure_schema() -> None:
     if settings.is_postgres:
         return
     Base.metadata.create_all(engine)
+    # create_all 只建缺失表，不会给老 SQLite 表加列；这里幂等补 0005/0006 的列
+    columns = {column["name"] for column in inspect(engine).get_columns("app_user")}
+    with engine.begin() as conn:
+        if "password_hash" not in columns:
+            conn.execute(text("ALTER TABLE app_user ADD COLUMN password_hash VARCHAR(255)"))
+        if "session_epoch" not in columns:
+            conn.execute(
+                text("ALTER TABLE app_user ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0")
+            )
 
 
 def normalize_legacy_roles() -> None:
@@ -36,11 +46,15 @@ def normalize_legacy_roles() -> None:
 
 
 def _ensure_user(db, org: Org, *, email: str, name: str, role: str) -> User:
+    email = email.strip().lower()
     user = db.scalar(select(User).where(User.org_id == org.id, User.email == email))
     if user is None:
         user = User(org_id=org.id, email=email, name=name, role=role)
         db.add(user)
         db.flush()
+    if user.password_hash is None:
+        # 老库/首次 seed：补默认演示密码；已有 hash 不重置，避免覆盖用户改过的密码
+        user.password_hash = hash_password(settings.demo_password)
     return user
 
 
@@ -100,6 +114,7 @@ def ensure_demo_tenant_b() -> None:
 def bootstrap_all() -> None:
     ensure_schema()
     normalize_legacy_roles()
-    ensure_demo_identity()
-    ensure_demo_roles()
-    ensure_demo_tenant_b()
+    if settings.seed_demo:
+        ensure_demo_identity()
+        ensure_demo_roles()
+        ensure_demo_tenant_b()

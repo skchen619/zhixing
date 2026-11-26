@@ -245,9 +245,10 @@ def test_report_detail_includes_created_at(db, org_id):
 
 def test_reparse_extracted_draft_report_reruns_pipeline(db, org_id):
     """已抽取但还没确认（draft）的旧报告也能「按当前规则重新解析」（旧规则少抽基础信息的补救路径）。"""
-    from app.modules.intake import service as intake
-    from app.models.ops import Job, JobStage
     from sqlalchemy import select as sa_select
+
+    from app.models.ops import Job, JobStage
+    from app.modules.intake import service as intake
 
     report, _job, _created = intake.create_report(
         db, org_id=org_id, customer_id=None, filename="reparse-extracted.pdf",

@@ -3,12 +3,15 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 VAR_DIR = PROJECT_ROOT / "var"
+_DEFAULT_DEMO_PASSWORD = "zhixing-demo-2026"
+_DEFAULT_SESSION_SECRET = "dev-insecure-session-secret-change-me"
 
 
 class Settings(BaseSettings):
@@ -56,6 +59,7 @@ class Settings(BaseSettings):
     rate_limit_original_per_min: int = Field(30, gt=0)
     rate_limit_checkin_per_min: int = Field(60, gt=0)
     rate_limit_review_per_min: int = Field(60, gt=0)
+    rate_limit_login_per_min: int = Field(10, gt=0)
     rate_limit_window_seconds: int = Field(60, gt=0)
 
     # 存储
@@ -81,6 +85,22 @@ class Settings(BaseSettings):
     demo_org_name: str = "演示健康管理机构"
     demo_user_email: str = "manager@example.com"
 
+    # 认证：session = 本地账号 + HttpOnly Cookie；demo = X-User-Email 演示；oidc = 企业 SSO
+    auth_mode: str = "session"
+    session_secret: str = Field(default=_DEFAULT_SESSION_SECRET, repr=False)
+    session_max_age: int = Field(default=7 * 24 * 3600, gt=0)
+    demo_password: str = Field(default=_DEFAULT_DEMO_PASSWORD, repr=False)
+    # 生产可显式关闭演示账号 seed；本地 dev 默认开启
+    seed_demo: bool = True
+
+    # OIDC（AUTH_MODE=oidc 时必填 issuer/client_id/redirect_uri）
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = Field(default="", repr=False)
+    oidc_redirect_uri: str = ""
+    oidc_scopes: str = "openid email profile"
+    oidc_provider_name: str = "企业 SSO"
+
     app_env: str = "dev"
     enable_api_docs: bool = True
     # 健康检查运维面令牌：空 = 仅本机/testclient；非空 = 必须带 X-Health-Token，且不进 repr/日志
@@ -95,6 +115,14 @@ class Settings(BaseSettings):
             raise ValueError("TASK_MODE 只支持 inline 或 celery")
         return value
 
+    @field_validator("auth_mode")
+    @classmethod
+    def _validate_auth_mode(cls, value: str) -> str:
+        value = (value or "").strip().lower()
+        if value not in {"session", "demo", "oidc"}:
+            raise ValueError("AUTH_MODE 只支持 session、demo 或 oidc")
+        return value
+
     @field_validator("health_token")
     @classmethod
     def _validate_health_token(cls, value: str) -> str:
@@ -102,6 +130,40 @@ class Settings(BaseSettings):
         if value and len(value) < 16:
             raise ValueError("HEALTH_TOKEN 至少 16 个字符（留空=仅本机可访问）")
         return value
+
+    @model_validator(mode="after")
+    def _validate_production_auth(self):
+        if self.app_env.strip().lower() not in {"prod", "production"}:
+            return self
+        if self.auth_mode not in {"session", "oidc"}:
+            raise ValueError("生产环境必须 AUTH_MODE=session 或 oidc，不能使用 demo 身份")
+        if (
+            self.session_secret == _DEFAULT_SESSION_SECRET
+            or len(self.session_secret) < 32
+            or self.session_secret.startswith(("change-me", "local-demo"))
+        ):
+            raise ValueError("生产环境必须设置随机 SESSION_SECRET（至少 32 字符，不能用示例占位值）")
+        if self.seed_demo and self.demo_password == _DEFAULT_DEMO_PASSWORD:
+            raise ValueError("生产环境 seed 演示账号时必须设置非默认 DEMO_PASSWORD")
+        if self.auth_mode == "oidc":
+            missing = [
+                name for name in ("oidc_issuer", "oidc_client_id", "oidc_redirect_uri")
+                if not getattr(self, name).strip()
+            ]
+            if missing:
+                raise ValueError(f"OIDC 模式缺少配置: {', '.join(missing)}")
+            issuer = urlparse(self.oidc_issuer)
+            redirect = urlparse(self.oidc_redirect_uri)
+            local = {"127.0.0.1", "localhost", "testserver"}
+            if issuer.scheme != "https" and issuer.hostname not in local:
+                raise ValueError("生产 OIDC_ISSUER 必须是 https://")
+            if redirect.scheme != "https" and redirect.hostname not in local:
+                raise ValueError("生产 OIDC_REDIRECT_URI 必须是 https://")
+            if redirect.path != "/api/v1/auth/oidc/callback":
+                raise ValueError("OIDC_REDIRECT_URI 路径必须是 /api/v1/auth/oidc/callback")
+            if "openid" not in {scope.strip() for scope in self.oidc_scopes.split()}:
+                raise ValueError("OIDC_SCOPES 必须包含 openid")
+        return self
 
     @property
     def is_postgres(self) -> bool:

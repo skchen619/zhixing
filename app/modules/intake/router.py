@@ -14,8 +14,8 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db, get_demo_user, require_role
 from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
-from app.core.roles import ROLE_ADMIN, ROLE_CONSULTANT
 from app.core.rate_limit import enforce_rate_limit
+from app.core.roles import ROLE_ADMIN, ROLE_CONSULTANT
 from app.models.domain import User
 from app.modules.intake import service
 from app.modules.intake.schemas import (
@@ -140,6 +140,15 @@ def get_original(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.delete("/reports/{report_id}", summary="删除报告（仅失败/未确认草稿）")
+def delete_report(
+    report_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_role(ROLE_CONSULTANT, ROLE_ADMIN)),
+) -> dict:
+    return service.delete_report(db, report_id, org_id=user.org_id, actor_id=user.id)
 
 
 @router.post("/reports/{report_id}/reparse", summary="重新解析失败报告（受次数上限约束）")

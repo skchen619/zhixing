@@ -19,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core.config import settings  # noqa: E402
 from app.core.storage_s3 import S3Storage
 
-
 # 与 LocalStorage/S3Storage 完全一致的 key 规则：{prefix}/{sha[:2]}/{sha}{suffix}
 # 与业务 key 生成规则一致：前缀/sha2/64位sha + 扩展名（扩展名可能是中文/混合，如「报告.扫描版」）
 # 不允许 ".." 或路径分隔符：迁移脚本写进桶的东西必须先证明是合法对象

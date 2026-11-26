@@ -26,7 +26,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 import httpx  # noqa: E402
 
-from app.core.config import settings
+from app.core.config import settings  # noqa: E402
 from app.modules.intake.ocr import OCR_PROMPT  # noqa: E402
 
 DEFAULT_PDF = Path(r"F:\health-os-simple\offline-deploy\用户体检报告用例\05_陈星澈_体检报告_合成测试.pdf")

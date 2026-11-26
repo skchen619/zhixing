@@ -19,7 +19,7 @@ from typing import Any
 from app.modules.intake.schemas import BasicField, MetricItemDraft
 
 # ---------------------------------------------------------------------------
-# 指标字典（内置默认值，与 app/core/seed.py 的 24 项一致）
+# 指标字典（内置默认值：24 项检验指标 + 身高/体重/腰围/静息心率 4 项体格指标）
 # 字段：code / name_cn / unit / category / ref_low / ref_high / aliases
 # aliases 只服务于「认名字」，管理后台在 metric_dict 表里改参考区间不影响这里。
 # ---------------------------------------------------------------------------
@@ -72,6 +72,15 @@ DEFAULT_METRIC_DICT: list[dict[str, Any]] = [
      "ref_low": 35.0, "ref_high": 100.0, "aliases": ["ALP", "AKP"]},
     {"code": "hs_crp", "name_cn": "超敏C反应蛋白", "unit": "mg/L", "category": "炎症",
      "ref_low": 0.0, "ref_high": 3.0, "aliases": ["高敏C反应蛋白", "超敏C-反应蛋白", "hs-CRP", "CRP"]},
+    # —— 体格 / 生命体征：很多体检报告会列，但不属于检验指标字典的 24 项 ——
+    {"code": "height", "name_cn": "身高", "unit": "cm", "category": "体格",
+     "ref_low": 150.0, "ref_high": 190.0, "aliases": ["身长", "Height"]},
+    {"code": "weight", "name_cn": "体重", "unit": "kg", "category": "体格",
+     "ref_low": 45.0, "ref_high": 75.0, "aliases": ["Weight"]},
+    {"code": "waist", "name_cn": "腰围", "unit": "cm", "category": "体格",
+     "ref_low": None, "ref_high": 90.0, "aliases": ["腹围", "Waist"]},
+    {"code": "hr", "name_cn": "静息心率", "unit": "次/分", "category": "心血管",
+     "ref_low": 60.0, "ref_high": 100.0, "aliases": ["心率", "脉搏", "HR", "Pulse"]},
 ]
 
 # code → 内置 spec，供抽取时补单位/参考区间
@@ -287,13 +296,30 @@ def parse_metric_line(line: str, page_no: int, *,
 # 文档级解析
 # ---------------------------------------------------------------------------
 def _flatten_lines(pages: list[str]) -> list[tuple[int, str]]:
-    """把多页文本拍平成 (页码, 行) —— 页码在这里绑定，后面所有抽取值都带着它。"""
+    """把多页文本拍平成 (页码, 行) —— 页码在这里绑定，后面所有抽取值都带着它。
+
+    OCR 有时把整张表识别成一行（没有换行），例如：
+    「... 01 身高 160 cm ... 02 体重 64 kg ... 03 体质指数 (BMI) 25.0 ...」
+    如果直接按行匹配，整页会变成一条 source_quote，表格也会被撑爆。
+    对超长行按「序号 + 中文项目名」再切一次；切不出来时保持原样，不影响正常版式。
+    """
     flattened: list[tuple[int, str]] = []
     for page_index, text in enumerate(pages, start=1):
         for raw_line in (text or "").splitlines():
             line = raw_line.strip()
-            if line:
-                flattened.append((page_index, line))
+            if not line:
+                continue
+            # 有些 OCR 输出是 Markdown 表格：| 15 | 谷草转氨酶 (AST) | 24 | U/L | 13-35 | 正常 |
+            # 竖线会挡住行级正则，先还原成以空格分隔的一行。
+            if "|" in line:
+                line = " ".join(part.strip() for part in line.strip("|").split("|") if part.strip())
+            chunks = [line]
+            # 不按行长度设门槛：短页面同样可能是「多行被 OCR 拼成一行」，切不出来时 split 只有 1 段
+            split = re.split(r"(?<!\S)(?=\d{1,2}\s+[\u4e00-\u9fff])", line)
+            if len(split) > 1:
+                chunks = [chunk.strip() for chunk in split if chunk.strip()]
+            for chunk in chunks:
+                flattened.append((page_index, chunk))
     return flattened
 
 
@@ -411,7 +437,13 @@ def _basic_head(pages: list[str]) -> str:
             stripped = line.strip()
             if not stripped:
                 continue
-            if _BASIC_STOP_RE.search(stripped):
+            stop = _BASIC_STOP_RE.search(stripped)
+            if stop is not None:
+                # OCR 可能把整页识别成一行，基础信息在「检测指标」之前；
+                # 不能因为整行包含章节标题就把这一页全部丢掉。
+                prefix = stripped[: stop.start()].strip()
+                if prefix:
+                    lines.append(prefix)
                 return "\n".join(lines)
             lines.append(stripped)
             if len(lines) >= 40:

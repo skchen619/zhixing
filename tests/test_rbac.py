@@ -4,12 +4,12 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from factories import make_org, make_plan, make_report
 from sqlalchemy import select
 
 from app.core.config import settings
 from app.models.domain import User
 from app.models.plan import PLAN_DRAFT, Plan, PlanTask
-from factories import make_guideline, make_org, make_plan, make_report
 
 
 def _me(client, email: str | None = None):
@@ -21,7 +21,7 @@ def test_me_returns_default_demo_admin(client, org):
     resp = _me(client)
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert set(body) == {"id", "email", "name", "role", "role_label", "org_id", "org_name"}
+    assert set(body) == {"id", "email", "name", "role", "role_label", "org_id", "org_name", "auth_mode"}
     assert body["email"] == settings.demo_user_email
     assert body["role"] == "admin"
     assert body["role_label"] == "管理员"

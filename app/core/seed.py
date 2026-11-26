@@ -19,7 +19,7 @@ from app.models import Guideline, MetricDict
 GUIDELINE_DIR = PROJECT_ROOT / "data" / "guidelines"
 DEMO_GUIDELINE_FILE = GUIDELINE_DIR / "diet_guide.md"
 DEMO_GUIDELINE_VERSION = "v1"
-DEMO_GUIDELINE_PUBLISHER = "知衡示例编委会"
+DEMO_GUIDELINE_PUBLISHER = "智行示例编委会"
 
 # 分类只用这五类：与体检报告的科室/大类分组一致，前端看板按它分组展示。
 # 允许新增，但必须先同步 intake 的抽取规则与前端分组，所以这里显式列成常量。

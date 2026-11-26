@@ -4,12 +4,13 @@ from __future__ import annotations
 import hashlib
 import io
 import sys
+import uuid
 
 import pytest
 
 from app.core import storage_s3
-from app.core.storage import get_storage, reset_storage
 from app.core.config import settings
+from app.core.storage import get_storage, reset_storage
 
 
 class FakeNotFound(Exception):
@@ -155,17 +156,21 @@ def test_get_storage_selects_s3_provider(monkeypatch):
 
 def test_business_chain_uses_storage_abstraction(monkeypatch, db, org_id):
     """上传→解析→原件读取整条链路在 S3 假 client 下可跑，说明业务层对后端透明。"""
-    from app.modules.intake import pipeline, service as intake
     from test_intake import REPORT_TEXT, _render_pdf
+
+    from app.modules.intake import common, lifecycle, pipeline, reads
+    from app.modules.intake import service as intake
 
     client = FakeS3()
     backend = storage_s3.S3Storage(client=client, bucket="zhixing-test")
-    monkeypatch.setattr(intake, "get_storage", lambda: backend)
+    monkeypatch.setattr(lifecycle, "get_storage", lambda: backend)
+    monkeypatch.setattr(reads, "get_storage", lambda: backend)
+    monkeypatch.setattr(common, "get_storage", lambda: backend)
     monkeypatch.setattr(pipeline, "get_storage", lambda: backend)
 
     report, _job, created = intake.create_report(
         db, org_id=org_id, customer_id=None, filename="s3-chain.pdf",
-        data=_render_pdf(REPORT_TEXT), report_date=None,
+        data=_render_pdf(REPORT_TEXT + f"\n备注 {uuid.uuid4().hex}"), report_date=None,
     )
     db.commit()
     assert created
@@ -232,7 +237,6 @@ def test_migrate_refuses_unknown_files_before_uploading(tmp_path):
 def test_migrate_verify_mismatch_counts_failed(tmp_path):
     """--verify 发现目标内容不一致时必须算失败（不能静默 exit 0）。"""
     from app.core.storage import LocalStorage
-    from app.core.storage_s3 import S3Storage
     from scripts.migrate_storage_to_s3 import migrate
 
     local = LocalStorage(root=tmp_path / "storage")

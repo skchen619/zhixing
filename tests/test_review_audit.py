@@ -1,13 +1,13 @@
 """复评读取审计（T1）：两个 GET 成功各写一条 review.view，404/429 不写。"""
 from __future__ import annotations
 
+from factories import make_member, make_org, make_report
 from sqlalchemy import func, select
 
 from app.core.config import settings
 from app.models.domain import User
 from app.models.intake import REPORT_EFFECTIVE, REV_EFFECTIVE
 from app.models.ops import AuditLog
-from factories import make_member, make_org, make_report
 
 
 def _review_audits(db, customer_id: str):

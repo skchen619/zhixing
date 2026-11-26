@@ -273,8 +273,8 @@ def test_scanned_report_can_reach_effective(db, org_id, monkeypatch):
     assert len(revision["metrics"]) >= 5
 
 
-def test_web_report_page_marks_ocr(client, monkeypatch):
-    """页面要能看出「这份报告是 OCR 出来的」，否则人工核对时不知道重点看哪里。"""
+def test_report_detail_marks_ocr_pages(client, monkeypatch):
+    """详情 API 要能看出「这份报告是 OCR 出来的」，前端据此显示提示。"""
     from app.modules.intake import pipeline
     from app.modules.intake.ocr import FakeOCR
 
@@ -284,11 +284,9 @@ def test_web_report_page_marks_ocr(client, monkeypatch):
     assert upload.status_code == 200, upload.text
     report_id = upload.json()["report_id"]
 
-    page = client.get(f"/legacy/reports/{report_id}")
-    assert page.status_code == 200
-    assert "OCR" in page.text, "详情页必须标注 OCR 来源"
-    assert "识别" in page.text
-    assert "OCR 识别 1 页" in page.text, "要显示 OCR 页数，且不能被页头的 report.page_count 蒙混过去"
+    detail = client.get(f"/api/v1/intake/reports/{report_id}").json()
+    ocr_stage = next(stage for stage in detail["job"]["stages"] if stage["name"] == "ocr")
+    assert ocr_stage["checkpoint"]["ocr_pages"] == 1
 
 # --------------------------------------------------------------------------- #
 # T7：同一扫描件二次上传不重复 OCR（幂等 + 成本）
@@ -388,7 +386,7 @@ def test_ocr_prompt_is_official_sentence():
     assert OCR_PROMPT == "Read all the text in the image."
 
 
-def test_failed_ocr_report_page_shows_error_hint(client, db, org_id, monkeypatch):
+def test_failed_ocr_report_exposes_error_code(client, db, org_id, monkeypatch):
     """OCR 失败页必须显示错误码与可操作建议（当前失败分支里 job/error_hint 不可达）。"""
     from app.core.errors import AppError
     from app.modules.intake import pipeline, service
@@ -403,11 +401,9 @@ def test_failed_ocr_report_page_shows_error_hint(client, db, org_id, monkeypatch
     report = db.scalar(select(ExamReport).order_by(ExamReport.created_at.desc()).limit(1))
     assert report is not None and report.error_code == ErrorCode.OCR_UNAVAILABLE
 
-    page = client.get(f"/legacy/reports/{report.id}")
-    assert page.status_code == 200
-    assert "OCR_UNAVAILABLE" in page.text, "失败页要能看见错误码"
-    assert "尚未启用 OCR" in page.text or "DASHSCOPE_API_KEY" in page.text, "失败页要给人话建议"
-    assert "ocr" in page.text, "阶段进度也要渲染（失败发生在 extract 之前）"
+    detail = client.get(f"/api/v1/intake/reports/{report.id}").json()
+    assert detail["report"]["error_code"] == ErrorCode.OCR_UNAVAILABLE
+    assert detail["job"]["error_code"] == ErrorCode.OCR_UNAVAILABLE
 
 
 def test_ocr_failure_records_error_trace(db, org_id, monkeypatch):

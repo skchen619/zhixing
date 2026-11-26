@@ -311,7 +311,7 @@ def _write_report_pdf(path: Path, report: dict[str, Any]) -> None:
                    f"出生日期：{report['birth_date']}    "
                    f"体检日期：{report['report_date']}",
              new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(0, 6, f"报告编号：{report['report_no']}    机构：知衡演示体检中心",
+    pdf.cell(0, 6, f"报告编号：{report['report_no']}    机构：智行演示体检中心",
              new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
 
@@ -488,7 +488,7 @@ def _write_guidelines(out_dir: Path) -> Path:
     target = guidelines_dir / "zhixing_guideline.md"
     clause_by_no = {clause["clause_no"]: clause for clause in GUIDELINE_CLAUSES}
     lines = [
-        "# 知衡检后健康干预指南（合成评测语料）",
+        "# 智行检后健康干预指南（合成评测语料）",
         "",
         "> 本文件由 app/modules/eval/dataset.py 生成，仅用于离线评测，不构成临床建议。",
         "",

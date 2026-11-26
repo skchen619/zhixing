@@ -4,7 +4,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_db, get_demo_user
+from app.api.deps import get_current_user, get_db
+from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
 from app.core.roles import ROLE_LABELS
 from app.models.domain import Org, User
@@ -12,8 +13,8 @@ from app.models.domain import Org, User
 router = APIRouter()
 
 
-@router.get("/me", summary="当前身份与角色（演示身份，非登录态）")
-def me(db: Session = Depends(get_db), user: User = Depends(get_demo_user)) -> dict:
+@router.get("/me", summary="当前登录身份与角色")
+def me(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> dict:
     org = db.get(Org, user.org_id)
     if org is None:  # pragma: no cover - bootstrap/外键保证存在
         raise AppError(ErrorCode.NOT_FOUND, "机构不存在", 404)
@@ -25,6 +26,7 @@ def me(db: Session = Depends(get_db), user: User = Depends(get_demo_user)) -> di
         "role_label": ROLE_LABELS.get(user.role, user.role),
         "org_id": org.id,
         "org_name": org.name,
+        "auth_mode": settings.auth_mode,
     }
 
 

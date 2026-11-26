@@ -1,13 +1,13 @@
 """跨机构隔离回归：HTTP 层按 id 取对象一律 404，写操作不得有副作用（T2 起，T3/T4 追加）。"""
 from __future__ import annotations
 
+from factories import make_guideline, make_member, make_org, make_plan, make_report
 from sqlalchemy import func, select
 
 from app.models.domain import Customer
 from app.models.intake import REPORT_EFFECTIVE, REV_DRAFT, REV_EFFECTIVE, ExamRevision
 from app.models.ops import AuditLog
 from app.models.plan import PLAN_DRAFT, Plan, PlanCheckin, PlanTask
-from factories import make_guideline, make_member, make_org, make_plan, make_report
 
 
 def _outsider(db):

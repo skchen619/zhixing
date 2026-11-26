@@ -11,6 +11,9 @@ import { can } from '@/utils/permissions'
 const router = useRouter()
 const session = useSessionStore()
 const canUpload = computed(() => can(session.role, 'report.upload'))
+const canDelete = computed(() => can(session.role, 'report.delete'))
+const deletingId = ref('')
+const deleteError = ref('')
 const canReparse = computed(() => can(session.role, 'report.reparse'))
 
 const MAX_UPLOAD_MB = 20
@@ -111,6 +114,28 @@ async function reparse(row: ReportListItem) {
     reparsingId.value = ''
   }
 }
+
+function canDeleteReport(row: ReportListItem): boolean {
+  // 已生效报告不能物理删除；未生效（含已确认基础信息但未生效）允许删除，后端会再拦一次
+  return canDelete.value && ['failed', 'uploaded', 'extracted', 'reviewing'].includes(row.status)
+}
+
+async function deleteReport(row: ReportListItem) {
+  const name = row.customer_name || '未命名客户'
+  if (!window.confirm(`确定删除「${name}」这份报告？报告、修订、解析任务和原件文件都会被删除，且不可恢复。`)) {
+    return
+  }
+  deletingId.value = row.id
+  deleteError.value = ''
+  try {
+    await intakeApi.deleteReport(row.id)
+    await load()
+  } catch (exc) {
+    deleteError.value = exc instanceof Error ? exc.message : String(exc)
+  } finally {
+    deletingId.value = ''
+  }
+}
 </script>
 
 <template>
@@ -130,6 +155,7 @@ async function reparse(row: ReportListItem) {
     </div>
 
     <div v-if="uploadError" class="alert danger">{{ uploadError }}</div>
+    <div v-if="deleteError" class="alert danger">删除失败：{{ deleteError }}</div>
     <div v-if="duplicateHint" class="alert info">{{ duplicateHint }}</div>
 
     <div class="filter-bar">
@@ -190,6 +216,14 @@ async function reparse(row: ReportListItem) {
               @click="reparse(row)"
             >
               {{ reparsingId === row.id ? '重新解析中…' : '重新解析' }}
+            </button>
+            <button
+              v-if="canDeleteReport(row)"
+              class="btn link danger-link"
+              :disabled="deletingId === row.id"
+              @click="deleteReport(row)"
+            >
+              {{ deletingId === row.id ? '删除中…' : '删除' }}
             </button>
           </td>
         </tr>

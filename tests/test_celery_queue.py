@@ -21,9 +21,9 @@ from app.core.jobs import get_or_create_job
 from app.models.base import utcnow
 from app.models.intake import ExamReport
 from app.models.ops import JOB_QUEUED, JOB_RUNNING, AuditLog, Job
+from app.modules.intake import service as intake_service
 from app.modules.intake import tasks
 from app.modules.intake.tasks import parse_report_task
-from app.modules.intake import service as intake_service
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_api_spa_contract import _failed_report_with_job, _good_pdf  # noqa: E402
@@ -210,7 +210,7 @@ def test_duplicate_upload_while_queued_redispatches(client, db, monkeypatch):
     monkeypatch.setattr(tasks.parse_report_task, "delay", lambda job_id: calls.append(job_id))
 
     data = _pdf()
-    first = _upload(client, data)
+    _upload(client, data)
     second = _upload(client, data)
 
     assert second.status_code == 200

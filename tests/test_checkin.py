@@ -7,9 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.errors import AppError
-from app.models.base import utcnow
-from app.models.domain import Customer, Org
-from app.models.intake import ExamReport
+from app.models.domain import Org
 from app.models.plan import PLAN_APPROVED, PLAN_DRAFT, Plan, PlanTask
 from app.modules.plan import checkin as checkin_service
 

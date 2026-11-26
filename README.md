@@ -1,349 +1,347 @@
-# 知衡 · 检后健康干预平台（骨架版）
+# 智行 · 检后健康干预平台
 
-> 面向健康管理机构的检后服务：**体检报告 → 指标结构化 → 人工核对 → 可溯源干预方案 → 28 天计划 → 评测闭环**。
-> 设计思路是「**AI 只出底稿，人点确认才生效**」——每条建议必须挂指南条款引用，服务端校验引用真实性，无依据就拒答。
+> 体检报告 → 指标结构化 → 人工核对 → 可溯源干预方案 → 28 天计划 → 打卡 / 复评 / 评测。
+>
+> **AI 只出底稿，人点确认才生效；每条建议必须能指回指南条款，没有依据就拒答。**
 
-这个仓库是**可运行的骨架**，不是只画了框的脚手架：默认配置下（SQLite + 离线假模型）零依赖就能跑通主链路和评测。
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![Vue](https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs&logoColor=white)](web/package.json)
+[![Tests](https://img.shields.io/badge/tests-301%20pytest%20%7C%20113%20vitest-brightgreen)](tests)
+[![Coverage](https://img.shields.io/badge/coverage-84.92%25-green)](pyproject.toml)
+[![CI](https://img.shields.io/badge/CI-GitHub%20Actions%20included-2088FF?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
----
+<p align="center">
+  <img src="docs/diagrams/fig2-flow.png" alt="智行业务流程" width="820">
+</p>
+
+这是一个**可离线运行**的个人全栈项目：SQLite + fake 模型即可跑通主链路，不需要 Docker、API Key 或联网。
+它不是一个“PDF 聊天机器人”，而是一条带人工门禁、版本、引用和评测的医疗数据处理流水线。
+
+## 目录
+
+- [为什么值得看](#为什么值得看)
+- [功能](#功能)
+- [30 秒跑起来](#30-秒跑起来)
+- [账号与权限](#账号与权限)
+- [架构](#架构)
+- [核心设计](#核心设计)
+- [实测数据](#实测数据)
+- [测试与 CI](#测试与-ci)
+- [项目结构](#项目结构)
+- [文档](#文档)
+- [已知限制](#已知限制)
+- [路线图](#路线图)
+- [License](#license)
+
+## 为什么值得看
+
+- **医疗场景的 AI 边界**：抽取、方案都只是 `draft`，必须经过人工门禁才能生效；签发时冻结快照，报告改版不会悄悄改掉已签发内容。
+- **引用不是装饰**：方案每条 claim 必须带 `evidence_chunk_ids`，服务端逐条校验引用是否真的在召回集、分数是否过阈值、指标是否属于该客户；无依据就拒答。
+- **工程问题真的落库**：22 张表、`job + job_stage` 断点续跑、sha256 幂等、修订 `rN` + `effective_revision_id`、审计、限流、Celery 异步解析。
+- **可评测**：合成评测集 + 外部版式巡检，指标分抽取 / 检索 / 生成 / 系统四层；坏结果不是“看起来还行”，而是有数字。
+
+## 功能
+
+| 模块 | 已实现 |
+| --- | --- |
+| 报告接入与核对 | PDF 文本层 / 竖排表格 / 扫描件 OCR；规则 + LLM 抽取；指标原文引文、页码、置信度；三级人工门禁；修订版本与快照；报告删除 |
+| 知识库与检索 | 条款级切分、向量 + BM25 混合召回、RRF、启发式重排、检索调试台、指南版本幂等入库、引用校验 |
+| 干预方案与计划 | 基于生效修订生成、结构化 claims、强制引用、无依据拒答、28 天任务、人工签发 / 退回 |
+| 打卡与复评 | 每日打卡、依从率、指标趋势、两次生效修订对比、复评读取审计 |
+| 评测与可观测 | 合成评测集、四层指标、引用率、外部版式巡检、`ai_trace` 成本/延迟、审计日志 |
+| 管理后台 | Vue 3 SPA：工作台、报告列表/上传/删除、报告核对、检索调试台、方案详情、指南库；三角色显隐 |
+| 异步任务 | 可选 Celery + Redis：报告解析/重解析走队列，失败 503 保留 queued，前端轮询 |
 
 ## 30 秒跑起来
 
-不需要 Docker、不需要 API Key、不需要联网。
+前置：Python **3.11+**、Node **20.19+ / 22+**（Vite 7 要求）。
 
-```powershell
-# PowerShell（Windows）
-py -m venv .venv
-.venv\Scripts\activate
-pip install -e ".[dev]"
-
-python -m uvicorn app.main:app --reload --port 8000
-# 管理后台：http://127.0.0.1:8000/
-# API 文档：http://127.0.0.1:8000/docs（APP_ENV=prod 时自动关闭）
-```
+> 已有 Docker？可直接跳到 [Docker 运行](#docker-运行)，不用装 Python/Node。
 
 ```bash
-# bash / macOS / Linux
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
-uvicorn app.main:app --reload --port 8000
+git clone <your-repo-url> zhixing
+cd zhixing
+
+# 后端（默认 fake 模型，离线、确定性、零成本）
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -e ".[dev,queue]"      # dev 已含 OIDC 测试依赖；queue 可选
+
+# 前端构建（FastAPI 会托管 dist）
+cd web
+npm ci
+npm run build
+cd ..
+
+# 启动
+python -m uvicorn app.main:app --reload --port 8000
 ```
 
-启动时自动建表（SQLite 开发模式）并写入演示机构/账号。三个自检接口：
+打开：
 
-| 接口 | 作用 |
-| --- | --- |
-| `GET /health` | 存活（公开） |
-| `GET /health/deps` | 数据库 / 存储 / 模型 / 任务模式（需本机或 `X-Health-Token`） |
-| `GET /health/workers` | job 状态分布 + 模型调用成本与延迟（需本机或 `X-Health-Token`） |
+- 管理后台：<http://127.0.0.1:8000/>
+- API 文档：<http://127.0.0.1:8000/docs>（`APP_ENV=prod` 时自动关闭）
 
-## 接真实模型（3 步，约 15 分钟）
+> Windows PowerShell 把 `source` 换成 `.venv\Scripts\Activate.ps1`。默认 SQLite，首次启动自动建表并 seed 演示数据。
 
-默认 `LLM_PROVIDER=fake`：离线、确定性、零成本，用来跑测试和演示链路。**换成通义千问只改配置、不动代码**——`app/llm/registry.py` 按 `LLM_PROVIDER` 选实现，所有业务模块只依赖 `BaseLLM` 抽象。
+### 登录
+
+默认 `AUTH_MODE=session`：打开 <http://127.0.0.1:8000/> 会先到 `/login`。
+
+| 账号 | 角色 | 默认密码 |
+| --- | --- | --- |
+| `manager@example.com` | 管理员 | `DEMO_PASSWORD`（默认 `zhixing-demo-2026`） |
+| `consultant@example.com` | 咨询师 | 同上 |
+| `reviewer@example.com` | 审核 | 同上 |
+
+> 默认密码仅 `APP_ENV=dev` 本地开发使用；`APP_ENV=prod` 会拒绝默认 `SESSION_SECRET`/`DEMO_PASSWORD`，必须显式设置。
+
+登录成功写 HttpOnly `zhixing_session` Cookie（7 天）；右上角“退出登录”清 Cookie。
+`AUTH_MODE=demo` 才会恢复 `X-User-Email` 演示身份切换，**仅用于离线测试/本地演示**，不是安全边界。
+生产必须设置随机 `SESSION_SECRET`；本地登录不包含 MFA/找回密码；OIDC 为可选模式（见下）。
+修改已有账号密码：`python scripts/set_password.py --email manager@example.com`（会注销该账号所有旧会话）。
+注意：改 `DEMO_PASSWORD` 只影响**新建**账号；已有库请用上面的命令重置。
+
+### 可选：OIDC 单点登录
+
+```bash
+pip install -e ".[oidc]"        # PyJWT + cryptography；Docker 镜像已内置
+```
 
 ```dotenv
-# 1) .env：前两行必填，其余可选
+AUTH_MODE=oidc
+OIDC_ISSUER=https://idp.example.com/realms/zhixing
+OIDC_CLIENT_ID=zhixing-web
+OIDC_CLIENT_SECRET=...
+OIDC_REDIRECT_URI=http://127.0.0.1:8000/api/v1/auth/oidc/callback
+OIDC_SCOPES=openid email profile
+OIDC_PROVIDER_NAME=企业 SSO
+```
+
+IdP 用户必须已存在于 `app_user`（按 email 匹配，不自动创建）；登录页在 oidc 模式只显示“使用企业 SSO 登录”。
+支持 Discovery + Authorization Code + PKCE + state/nonce + JWKS 验签；不支持 SAML/自动角色映射/refresh token。
+真实 IdP 由部署者联调，CI 使用 fake issuer 单测。
+
+Docker 启用 OIDC：在 `.env` 设置 `AUTH_MODE=oidc`、`OIDC_*`，然后
+`docker compose up -d --build app`（`SESSION_SECRET`/`DEMO_PASSWORD` 仍是必填；不需要演示账号可设 `SEED_DEMO=0`）。
+
+### Docker 运行
+
+```bash
+# 单镜像：Node 构建 SPA → Python 运行；SQLite 数据在 /app/var
+docker build -t zhixing .
+docker run -d --name zhixing -p 127.0.0.1:8000:8000 \
+  -v zhixing-data:/app/var \
+  -e APP_ENV=prod -e AUTH_MODE=session \
+  -e SESSION_SECRET="$(openssl rand -hex 32)" \
+  -e DEMO_PASSWORD='replace-with-a-strong-password' zhixing
+# 打开 http://127.0.0.1:8000/
+# 注意：不带 -v 时 SQLite/原件在容器可写层，docker rm 后全丢
+
+# 或 compose（先设置必填认证变量；db/redis/minio 不在 app 默认启动范围）
+SESSION_SECRET="$(openssl rand -hex 32)" DEMO_PASSWORD='replace-with-a-strong-password' \
+  docker compose up -d --build app
+```
+
+镜像以非 root `appuser` 运行，内置 `/health` healthcheck；默认 fake 模型，不联网、不调用 OCR。
+镜像不带前端源码/Node，只带 `web/dist`。
+
+> 容器 app 只带 SQLite/fake/inline 运行依赖；`db`/`redis`/`minio` 是本地开发的可选 profile
+> （`docker compose --profile pg up db` / `--profile queue` / `--profile storage`），
+> 容器内切 PG/Celery/S3 需要另外安装 `[pg,queue,s3]` extras，不在本镜像默认范围。
+> 宿主机只能直接访问公开的 `/health`；`/health/deps`、`/health/workers` 需要 `HEALTH_TOKEN` +
+> `X-Health-Token` 头（容器内 healthcheck 只探 `/health` 存活）。
+
+### 可选：真实模型
+
+默认 `LLM_PROVIDER=fake`。接通义千问只改配置、不改代码：
+
+```dotenv
 LLM_PROVIDER=qwen
 DASHSCOPE_API_KEY=sk-xxxxxxxx
-# CHAT_MODEL=qwen-plus            # 生成/抽取用的聊天模型
+# CHAT_MODEL=qwen-plus
 # EMBEDDING_MODEL=text-embedding-v3
-# EMBEDDING_DIM=1024              # 必须与模型实际维度一致，否则检索静默失效
+# EMBEDDING_DIM=1024
 ```
 
 ```bash
-# 2) 预检（会真的花几分钱）：验证 chat / 结构化输出 / 向量维度，失败会给排查方向
-python scripts/check_llm.py
-
-# 3) 重建库 + 重灌语料 + 重定标 + 重跑评测
-#    （向量模型变了，旧向量不可复用，必须删库重来）
-rm var/dev.db                      # Windows: del var\dev.db
-python scripts/dev_bootstrap.py
-python scripts/check_llm.py --calibrate
-python scripts/run_eval.py --dataset data/eval/base --limit 5
+python scripts/check_llm.py                 # 预检（会花几分钱）
+python scripts/check_llm.py --calibrate     # 重建向量后重新定标阈值
 ```
 
-为什么第 3 步必须重定标：`fake` 是字符哈希向量，真实模型是语义向量，**两者分数分布差一个量级**；沿用 fake 下调好的 `RETRIEVAL_MIN_SCORE` 会出现「全拒答」或「全不拒答」。`--calibrate` 用「域内最低分 vs 域外最高分」取中位定标，可复现、可解释。
-
-其他可选调优（都在 `app/llm/qwen.py`）：
-
-| 想做的事 | 改哪里 |
-| --- | --- |
-| 让模型输出严格 JSON（DashScope 支持 json_object） | `qwen.py:43` payload 加 `"response_format": {"type": "json_object"}` |
-| qwen3 系列关掉思考过程（省钱省时） | `qwen.py:43` payload 加 `"enable_thinking": False` |
-| 校准成本单价 | `qwen.py:13-15` 的 `_PRICE_IN / _PRICE_OUT / _EMBED_PRICE` |
-
-## 常用命令
+### 可选：Celery
 
 ```bash
-alembic upgrade head            # 建表迁移（PostgreSQL 走这条；SQLite 开发模式启动时也会 create_all）
-python scripts/dev_bootstrap.py # 种子数据：24 项指标字典 + 示例指南
-python scripts/check_llm.py     # 模型预检；--calibrate 重新定标检索/引用阈值
-python scripts/make_eval_set.py --out data/eval/base            # 生成合成评测集
-python scripts/run_eval.py --dataset data/eval/base --limit 5   # 离线评测（分层指标 + report.md）
-python scripts/eval_citation.py --dataset data/eval/base --limit 5  # 端到端引用率（真的走门禁+方案）
-python scripts/eval_external.py  # 外部版式巡检（默认跑课程包 15 份别的报告，验证不是只认自家格式）
-python scripts/cost_report.py    # 成本/延迟报表（按任务类型聚合 ai_trace）
-python scripts/smoke_e2e.py      # 一条命令跑通「上传→门禁→检索→方案→签发→评测」
-pytest -q                        # 后端测试（281 个，离线可跑）
-cd web && npm test               # 前端测试（105 个，vitest）
+# Redis：WSL 或 docker compose 二选一
+wsl -d Ubuntu -u root -e systemctl start redis-server
+# 或 docker compose up -d redis
+
+# .env 改 TASK_MODE=celery，重启 API 后启动 worker（Windows 必须 solo）
+python -m celery -A app.core.celery_app worker --loglevel=INFO --pool=solo
 ```
 
-## 实测基线（`LLM_PROVIDER=qwen`，qwen-plus + text-embedding-v3，20 条评测用例）
+## 账号与权限
+
+默认 `AUTH_MODE=session`：邮箱 + 密码 + HttpOnly Cookie；`X-User-Email` 只在显式 `AUTH_MODE=demo` 时生效，供离线测试/本地演示，不是安全边界。
+
+| 身份 | 能做什么 | 不能做什么 |
+| --- | --- | --- |
+| **管理员** `manager@example.com` | 全部业务 + 指南导入 + 评测 + 方案签发/退回 | — |
+| **咨询师** `consultant@example.com` | 上传/删除/重解析、门禁 1–3、生成方案、打卡 | 不能签发/退回方案 |
+| **审核** `reviewer@example.com` | 只读报告/原件/方案/指南/复评/打卡；方案签发/退回（门禁 4） | 不能上传、不能确认报告门禁、不能打卡 |
+
+设计意图是**职责分离**：录入/核对与最终签发分开，避免“自己写自己批”。机构隔离对三个角色都生效，跨机构按 id 访问一律 404。
+
+演示账号由 `scripts/dev_bootstrap.py` 写入，默认密码 `DEMO_PASSWORD=zhixing-demo-2026`；第二机构 `demo-b` + `tenantb-admin@example.com` 用于演示跨机构 404。
+
+## 架构
+
+```mermaid
+flowchart LR
+  B[Vue 3 SPA] -->|/api/v1| F[FastAPI]
+  F --> S[(SQLite / PostgreSQL)]
+  F --> O[(本地 / MinIO S3)]
+  F --> L[Fake / Qwen LLM]
+  F -. TASK_MODE=celery .-> C[Celery worker]
+  C --> R[(Redis)]
+  F --> A[audit_log / ai_trace]
+```
+
+- **模块化单体**：`intake`（接入/核对）、`kb`（指南/检索）、`plan`（方案/计划）、`review`（打卡/复评）、`eval`（评测）。
+- **强事务边界**：报告修订、生效指针、方案快照、审计在同一个数据库边界内；不为了微服务而拆分布式事务。
+- **可替换**：LLM（fake/qwen）、存储（local/S3）、任务（inline/celery）都是接口 + 配置。
+
+## 核心设计
+
+1. **AI 产出永不直接生效**
+   抽取结果、方案草稿状态初值都是 `draft` / `pending`；只有带 `confirmed_by` / `approved_by` 的记录才能被下游引用。
+
+2. **版本化而不是覆盖**
+   报告有修订 `rN`，`exam_report.effective_revision_id` 指向最近一次人工确认的版本；方案签发时把正文、引用、任务冻结进 `snapshot_json`。
+
+3. **引用校验在服务端**
+   每条 claim 必须给 `evidence_chunk_ids`；服务端逐条校验“chunk 是否在本次召回集”“相似度是否过阈值”“指标是否在该客户生效修订里”；不满足就降级/丢弃。召回最高分低于阈值直接拒答。
+
+4. **回答准入两道闸门**
+   政策闸门拦截开药/处方/剂量/确诊/手术；证据闸门按检索分数判断知识库有没有依据。两个闸门分开，才解释得清“为什么这次拒了、那次没拒”。
+
+5. **幂等与断点续跑**
+   报告解析、指南入库都是 `job + job_stage`；幂等键重复提交只返回同一个 job；阶段成功即落 checkpoint，失败重跑跳过已完成阶段。
+
+6. **可观测**
+   每次模型调用落一行 `ai_trace`（provider/model/tokens/成本/延迟）；审计日志记录不可逆动作；复评读取也写 `review.view`。
+
+7. **可评测**
+   合成数据集带金标准（边界值、缺失字段、单位不一致、无答案对抗题），指标分四层；消融一次只改一个变量。
+
+## 实测数据
+
+`LLM_PROVIDER=qwen`（qwen-plus + text-embedding-v3，20 条评测用例）：
 
 | 层 | 指标 | 值 | 怎么读 |
 | --- | --- | ---: | --- |
-| 抽取 | `field_f1` / `precision` / `recall` | **1.00 / 1.00 / 1.00** | 规则优先抽完 8 项，LLM 只兜底「原文出现但规则没认」的项 |
-| 判定 | `judgment_accuracy` | **1.00** | 正常/偏高/偏低与金标完全一致 |
-| 检索 | `recall_at_5` / `mrr` | **1.00 / 1.00** | **同源语料内上限**；真实跨文档会掉，别当能力上限写 |
-| 生成 | `refusal_correctness` | **1.00** | 政策闸门（处方/开药/剂量）+ 证据闸门 |
-| 生成 | 引用可溯源率（端到端 5 份） | **0.85**（17/20） | 3 条 claim 因无依据转人工；幻觉引用被拦 0 条 |
-| 系统 | 端到端抽取 P50 | **0.56s** | 规则命中时完全不调模型；需要 LLM 兜底的历史值是 12.2s |
-| 系统 | 20 条评测总成本 | **¥0.0036** | 单次方案生成 ¥0.0016、单次抽取兜底 ¥0.0001 量级 |
+| 抽取 | `field_f1` / `precision` / `recall` | **1.00 / 1.00 / 1.00** | 规则优先抽完 8 项，LLM 只兜底“原文出现但规则没认”的项；**同源评测集上限** |
+| 判定 | `judgment_accuracy` | **1.00** | 正常/偏高/偏低与金标一致 |
+| 检索 | `recall_at_5` / `mrr` | **1.00 / 1.00** | 同源语料内上限；真实跨文档会掉 |
+| 生成 | `refusal_correctness` | **1.00** | 政策闸门 + 证据闸门 |
+| 生成 | 引用可溯源率（端到端 5 份） | **0.85**（17/20） | 3 条无依据 claim 转人工 |
+| 系统 | 端到端抽取 P50 | **0.56s** | 规则命中时不调模型 |
+| 系统 | 20 条评测总成本 | **¥0.0036** | 单次方案生成 ¥0.0016 量级 |
 
-外部版式巡检（`eval_external.py`，15 份**非本项目生成**的报告）：
+外部版式巡检（15 份**非本项目生成**的报告）：
 
 | 结论 | 数量 | 说明 |
 | --- | ---: | --- |
-| 自动解析成功 | **15/15** | 平均 18.4 项指标/份；13 份可复制文本 + 2 份扫描件（走 OCR） |
-| 扫描件 OCR | 2 份 / 4 页 | qwen-vl-ocr 逐页识别（150dpi，≈4.7s/页，≈2.8k tokens/页）；页图只在内存、不落盘 |
+| 自动解析成功 | **15/15** | 平均 18.4 项指标/份；13 份文本 + 2 份扫描件 |
+| 扫描件 OCR | 2 份 / 4 页 | qwen-vl-ocr，页图只在内存、不落盘 |
 
-> 这两组数字的差异就是最有说服力的地方：**自建集 1.0 是同源格式的天花板**（评测集和抽取器出自同一套约定），
-> **外部集 15/15 才是真实版式鲁棒性**；扫描件走 OCR 而不是硬猜——识别失败会明确报 `OCR_*` 错误码转人工，不编造指标。
-> 详细口径与「这些数字怎么被推翻/复现」见 [docs/EVAL.md](docs/EVAL.md)。
+> 自建集 1.0 是“同源格式的天花板”，外部集 15/15 才是版式鲁棒性；两组数字不要混着吹。详细口径见 [docs/EVAL.md](docs/EVAL.md)。
 
-
-## 前端（Vue 3 SPA）
-
-> 已从 Jinja2 SSR 迁移到 Vue 3 SPA（`web/`，Vue3 + TS + Vite + Pinia + Element Plus）。旧页面保留在 `/legacy/*` 作回滚兜底。
+## 测试与 CI
 
 ```bash
-# 首次 / 每次前端代码变更后：构建产物（不入库）
-cd web
-npm install          # 只首次
-npm run build        # 产出 web/dist，FastAPI 自动托管 / 与 /assets
-
-# 开发模式（两个终端）：后端 8000 + 前端 5173（/api 走代理，免 CORS）
-npm run dev
+ruff check app tests scripts alembic     # Python 静态检查（E4/E7/E9/F/I）
+pytest                        # 301 个后端测试，全部离线
+pytest --cov=app --cov-report=term-missing   # 覆盖率门槛 80%（pyproject 配置）
+cd web && npm test               # 113 个前端组件测试（vitest）
+cd web && npm run build          # 必须先构建：E2E 服务托管 web/dist
+cd web && npx playwright install chromium   # 首次；本机已有 Chrome 可跳过
+cd web && npm run test:e2e       # 5 个浏览器冒烟（登录守卫/路由/上传 PDF.js/审核登录）
+python scripts/smoke_e2e.py      # 上传→门禁→检索→方案→签发→评测 一条命令
 ```
 
-构建产物存在时，`/` 返回 SPA；不存在时 `/` 返回 503 并提示构建命令，`/legacy/` 仍可用。
+> E2E 默认用 8100 端口和独立 `var/e2e.db`，不会碰开发库。本机没有 Playwright 浏览器时：
+> `PLAYWRIGHT_CHANNEL=chrome npm run test:e2e`；Python 不在 PATH 时用 `E2E_PYTHON=/path/to/python`。
 
-## 旧版前端（Jinja2 SSR，保留作回滚兜底）
+- 默认 `fake` 模型、本地存储、SQLite 临时库；CI 不连真实模型/Redis/MinIO。
+- `.github/workflows/ci.yml`：`.[dev,queue]` → `ruff` → `npm ci` → `vitest` → `vue-tsc + vite build` → Playwright E2E → `pytest --cov` → `compileall`；独立 `docker` job 做镜像 build/run/health。
+- 关键修复都留了能真的失败的测试（429 日志、并发认领、跨机构过滤、引文校验等）。
 
-启动服务后直接打开 **http://127.0.0.1:8000/** 就是管理后台，不需要 `npm install`、不需要构建：
+> 验证状态（2026-11-26）：本机 `ruff` 0 错误、`pytest 301`、覆盖率 **84.92%**（门槛 80%）、`vitest 113`、Playwright E2E **5 passed**、`npm run build`、`compileall`、Docker build/run（容器内 E2E 登录流程）均通过。
+> CI workflow 已配置；仓库尚未 push 到 GitHub，因此还没有远端 Actions 运行记录。
+> 在只读沙箱里跑测试可能因 `var/test.db` 或 `web/node_modules/.vite-temp` 不可写而失败，属于环境权限，不是用例失败。
 
-| 页面 | 路径 | 能干什么 |
-| --- | --- | --- |
-| 工作台 | `/` | 待处理报告 / 待签发方案 / 引用核验率 / 模型成本，最近报告列表 |
-| 体检报告 | `/reports` | 拖 PDF 上传（幂等），看全部报告与状态 |
-| 报告核对 | `/reports/{id}` | **三道门禁的实际操作界面**：确认基础信息 → 逐项采纳/纠偏（原值/参考区间/置信度/原文引文同屏）→ 确认生效 → 生成方案 |
-| 检索调试台 | `/search` | 一次请求摊开向量 / BM25 / RRF / 重排四路分数；「回答准入检查」直观看政策闸门与证据闸门 |
-| 干预方案 | `/plans` · `/plans/{id}` | 逐条建议 + 引用状态 + 28 天任务日历；门禁 4：签发（冻结快照）/ 退回 |
-| 指南库 | `/guidelines` | 指南版本、分片数、可见范围（机构私有 / 平台公共） |
+## 项目结构
 
-**为什么不是 Vue**：这个项目的重点是「AI 产出 → 人工确认」的流程能不能讲清楚，不是前端工程化示范。
-`Jinja2 模板 + 原生 JS`（约 1.1k 行）换来三个好处：clone 下来就能看、页面没有 JS 也能读出数据、
-排查问题时不用穿过打包产物。接口全部走 `/api/v1/*`，**以后换 Vue 只替换 `templates/` 与 `static/`，后端一行不用动**。
-
-前端相关的两个细节值得在面试里提：
-
-1. **每个不可逆动作都有确认弹窗**，并且按钮在状态不满足时是禁用的——但**真正的校验在服务端**
-   （前端禁用只是体验，绕过接口也改不了状态机）；
-2. **坏状态也要能渲染**：解析失败、无抽取结果、方案拒答这几种页面都做了空态/告警态，
-   否则演示时最丢人的就是「点进一个失败的报告，页面 500 白屏」。
-
-## 目录结构
-
-```
+```text
 app/
-  core/        配置 / 数据库 / 统一错误码 / job-stage 骨架 / 存储 / 审计 / 模型埋点
-  models/      22 张表（机构、客户、报告与修订、指标值、指南与分片、方案与 claim、job、trace、评测）
-  llm/         模型抽象：fake（离线确定性）/ qwen（百炼 OpenAI 兼容协议）
-  api/         依赖（演示身份）与路由汇总
-  web/         服务端渲染页面：views.py（6 个页面）+ ui.py（状态标签与过滤器）
+  core/        配置 / 数据库 / 错误码 / job-stage / 存储 / 审计 / 限流 / Celery
+  models/      22 张表
+  llm/         fake / qwen 模型抽象
+  api/         依赖、认证（登录/会话）、路由汇总
   modules/
-    intake/    报告接入：PDF 解析 → 规则+LLM 抽取 → 三级门禁 → 生效
-    kb/        知识层：条款切分 → 向量 → BM25+向量混合召回 → RRF → 重排
-    plan/      方案：结构化生成 claims → 引用校验 → 28 天任务 → 人工签发冻结快照
-    eval/      评测：合成数据集 → 跑批 → 分层指标 → CSV/Markdown 报告
-templates/     Jinja2 模板（base + 6 个页面）
-static/       样式与原生 JS（app.css 一套变量主题 + 5 个页面脚本）
-alembic/       迁移脚本
-scripts/       引导、造数据、跑评测、预检、成本报表
-tests/         pytest（281 个，全部离线可跑）
-docs/          CONTRACTS.md（模块契约）/ EVAL.md（指标口径）/ PRODUCT_MAP.md（功能图）/ HANDOVER.md（交接摘要）
+    intake/    解析 → OCR → 抽取 → 三级门禁 → 生效
+    kb/        切分 → 向量 + BM25 → RRF → 重排 → 引用校验
+    plan/      claims → 引用校验 → 28 天任务 → 签发
+    review/    打卡 / 复评趋势 / 对比
+    eval/      数据集 → 跑批 → 分层指标
+web/           Vue 3 SPA + vitest + dist（不入库）
+alembic/       迁移
+scripts/       引导、造数据、评测、预检、e2e 冒烟
+tests/         pytest
+docs/          契约 / 评测口径 / 产品图 / 交接 / 面试 / PPT 借鉴
+.github/       CI
 ```
 
-## 核心设计（面试可以直接讲这几条）
+## 文档
 
-1. **AI 产出永不直接生效**：抽取结果、方案草稿的状态初值都是 `draft` / `pending`；只有带 `confirmed_by` / `approved_by` 的记录才能被下游引用。
-2. **版本化而不是覆盖**：报告有修订 `rN`，`exam_report.effective_revision_id` 指向最近一次人工确认的版本；签发方案时把正文、引用、任务冻结进 `snapshot_json`，报告改版不会悄悄改变已签发内容。
-3. **引用校验在服务端**：模型输出的每条 claim 都必须给 `evidence_chunk_ids`；服务端逐条校验「该 chunk 是否真的在本次召回集里」「相似度是否过阈值」「引用的指标是否真的在这个客户的生效修订里」，任一不满足就降级或丢弃；召回最高分低于阈值直接拒答。**签发只冻结 `verified` 且带证据的建议**，`needs_human` 的进快照 excluded 列表、不随方案流出；一条 verified 都没有就拒绝签发。
-4. **回答准入两道闸门**（`app/modules/plan/policy.py`）：政策闸门用确定性规则拦「开药/处方/剂量/确诊/手术」这类越权请求，与知识库无关（指南里本来就可能写药名，靠检索分数拦不住）；证据闸门按检索分数决定「知识库有没有依据」。两个闸门分开，才解释得清「为什么这次拒了、那次没拒」。
-5. **幂等与断点续跑**：报告解析、指南入库都是 `job + job_stage`；幂等键（文件 sha256 / `title:version`）重复提交只返回同一个 job；阶段成功即落 checkpoint，失败重跑会跳过已完成阶段。
-6. **成本可见**：每次模型调用落一行 `ai_trace`（provider/model/tokens/成本/延迟），`/health/workers` 与评测报告都基于它。
-7. **可评测**：合成数据集带金标准（含边界值、缺失字段、单位不一致、无答案对抗题），指标分四层（抽取/检索/生成/系统），消融一次只改一个变量。
+- [产品功能图](docs/PRODUCT_MAP.md)
+- [模块契约](docs/CONTRACTS.md)
+- [评测口径](docs/EVAL.md)
+- [交接摘要](docs/HANDOVER.md)
+- [三分钟演示脚本](docs/DEMO.md)
+- [面试口径与高频问答](docs/INTERVIEW.md)
+- [课程 PPT 借鉴清单](docs/PPT_BORROW.md)
+- [待办 / 已知风险](docs/TODO.md)
 
-## 接口一览（打开 `/docs` 可交互）
+## 已知限制
 
-| 方法 | 路径 | 用途 |
-| --- | --- | --- |
-| POST | `/api/v1/intake/reports` | 上传报告（幂等，返回 job 进度） |
-| GET | `/api/v1/intake/reports/{id}` | 报告详情：修订 / 指标 / 阶段进度 |
-| POST | `/api/v1/intake/reports/{id}/confirm-basic` | 门禁1：确认基础信息 |
-| PUT | `/api/v1/intake/reports/{id}/metrics` | 门禁2：批量采纳/纠偏（带乐观锁） |
-| POST | `/api/v1/intake/reports/{id}/confirm-effective` | 门禁3：确认生效 + 冻结快照 |
-| GET | `/api/v1/intake/metrics/summary` | 看板：异常分布 / 采纳率 / 待审数 |
-| POST | `/api/v1/kb/guidelines` | 指南入库（三段流水线） |
-| GET | `/api/v1/kb/guidelines` · `/api/v1/kb/guidelines/{id}` | 指南列表 / 详情与分片 |
-| POST | `/api/v1/kb/search` | 检索调试台（向量/BM25/RRF/重排分数） |
-| GET | `/api/v1/plans/answerability` | 回答准入：政策 + 证据两道闸门 |
-| POST | `/api/v1/plans/generate` | 生成方案草稿（无依据拒答） |
-| GET | `/api/v1/plans/{id}` | 方案详情：claims 引用状态 + 28 天任务 |
-| POST | `/api/v1/plans/{id}/approve` · `/reject` | 门禁4：签发冻结 / 退回 |
-| POST | `/api/v1/eval/runs` | 触发一次离线评测 |
-| GET | `/api/v1/me` | 当前身份与岗位（演示身份，前端按钮显隐的依据） |
-| GET | `/api/v1/eval/runs` · `/api/v1/eval/runs/{id}/report` | 历史 run / 指标明细 |
+- **本地登录不是 OIDC/SSO 的替代**：OIDC 模式走企业 IdP；本地模式仍有 MFA/找回密码/服务端 session 吊销/完整 CSRF token 缺口，Cookie 认证依赖 SameSite=Lax。
+- **默认 SQLite**：并发写只适合单 worker 演示；生产切 PostgreSQL。
+- **向量检索**：SQLite 下是 Python 余弦；pgvector + HNSW 迁移已备好，但需要真 PG 才生效。
+- **Celery**：默认 inline；celery 模式为单 worker/Windows solo，未做分布式限流与消息绝不丢承诺。
+- **OIDC 已实现但未接真实 IdP**：本地/CI 用 fake issuer 单测；OIDC 模式仍需部署者用真实 IdP 联调，未做 SAML/自动账号开通。
+- **未做**：SAML、OIDC 自动角色映射/refresh token、MFA、原件水印、真实 MinIO 冒烟、等保/HIS 接口。
+- 业务数据是**合成/演示数据**，不是生产系统。
 
-## 与设计文档的对应
+## 路线图
 
-| 设计文档 | 本仓库 |
-| --- | --- |
-| M1 客户档案与体检版本 | `app/models/intake.py` + `app/modules/intake` |
-| M2 报告解析与人工核对 | `app/modules/intake/{pipeline,extractor,router}.py` |
-| M3 指南知识库 | `app/modules/kb/**` |
-| M4 干预方案生成与签发 | `app/modules/plan/**` |
-| M5 评测与可观测 | `app/modules/eval/**` + `ai_trace` + `/health/workers` |
+- [x] OCR 接入 / 三路抽取 / 三级门禁 / 版本快照
+- [x] 混合检索 / 引用校验 / 拒答 / 方案签发
+- [x] 打卡 / 复评 / 多租户 RBAC / 限流 / 复评审计
+- [x] Celery 异步解析 / CI / 报告删除
+- [x] 本地账号登录（scrypt + HttpOnly Cookie + 登录页/守卫/退出）
+- [x] 通用 OIDC SSO（Discovery + PKCE + JWKS 验签）
+- [ ] 真实 IdP 联调 / SAML / 自动角色映射
+- [ ] 六段式健康报告 + 工作流编排（参考课程 PPT）
+- [ ] 固定 24 项 Schema（缺项 null、不删行）
+- [x] Playwright E2E（入口/路由/上传 PDF.js/身份切换）
+- [x] Dockerfile + compose app + CI docker smoke
+- [ ] 真实 MinIO 冒烟 / 生产部署
 
-## 已知限制（写进 README 比藏起来更能加分）
+## License
 
-- 登录仍是**演示身份**（`.env` 里的账号 + `X-User-Email` 头）：已接机构内角色矩阵（咨询师/审核/管理员）与 org 隔离，
-  但**没有真实 SSO/OAuth，头可伪造**——权限矩阵只防「合法身份做错事」，不是抗攻击边界；生产前必须换 SSO；
-- 前端是服务端渲染 + 原生 JS（零构建），列表没有分页/搜索框，只做了 6 个核心页面；换 Vue 时只替换 `templates/` 与 `static/`；
-- 向量检索在 SQLite 下是 Python 余弦（够评测用），PostgreSQL + pgvector 的 HNSW 索引在迁移里已建，但需要真 PG 才生效；
-- 抽取支持「行式排版」「竖排表格」「扫描件 OCR」三类版式（外部 15 份实测 **15/15** 可自动解析：13 份文本 + 2 份扫描件）；
-  扫描件走 `qwen-vl-ocr`（150dpi、单次待识别 ≤20 页），**页图只在内存不落盘**；识别失败明确报
-  `OCR_UNAVAILABLE / OCR_FAILED / OCR_EMPTY / OCR_PAGE_LIMIT` 转人工，不做假 OCR；
-- `task_mode=celery` 时报告解析走 Celery worker（v0.10，Redis broker）；默认 inline 同步执行，方便本地调试；
-- 未做等保、未接 HIS/体检系统真实接口（`external_id` / `field_mapping` 的数据结构已预留）。
+MIT，见 [LICENSE](LICENSE)。
 
-## P1 路线
-
-打卡与复评对比 → MinIO 存储后端 → **多租户权限矩阵（已完成）** → **Celery 异步化（已完成）** → SSO/OAuth → 多供应商降级 → 指标趋势与质量看板 → 权限与审计页。
-
-
-
-## 核对页原件查看（PDF.js）
-
-报告核对页左侧内嵌原件：点「查看原件」在页内加载 PDF，点指标行「第 N 页」跳到对应页；
-文本层 PDF 会尝试高亮原文引文，扫描件提示「无法精确定位，请整页比对」。
-
-- 接口：`GET /api/v1/intake/reports/{id}/original`（本机构可看、跨机构 404、inline + no-store、每次查看写审计 `intake.view_original`）
-- 下载：默认禁止，配置 `ALLOW_ORIGINAL_DOWNLOAD=true` 才返回 `attachment`；不返回原文件名（用 report_id.pdf）
-- PDF.js（`pdfjs-dist`）随 `web/dist` 自托管，worker 动态加载；CSP 只额外放宽 `worker-src 'self' blob:`
-- 审计与 PII：原件只在浏览器内存中渲染，不额外落盘、不送第三方预览服务
-## 打卡与复评（P1 第一批）
-
-- **打卡**：已签发方案在详情页按任务打卡（完成/跳过 + 备注），同任务同天幂等；依从性 = **不同打卡日期**的完成天数 / 28（同一天点完 28 个任务只算 1 天）；
-  接口 `POST /api/v1/plans/{id}/tasks/{task_id}/checkins`、`GET /api/v1/plans/{id}/checkins`；每次打卡写审计 `plan.checkin`。
-- **复评**：`GET /api/v1/customers/{id}/review-diff` 对比该客户「上一次 vs 最新一次」已生效修订，逐指标输出 before/after/delta/trend；
-  趋势按「数值到参考区间的距离」判定（改善/恶化/持平），无参考区间标「无法判断」；前端 `/customers/:id/review`。
-- **数据库迁移**：`alembic upgrade head` 会建 `plan_checkin`（0002_plan_checkin）；SQLite 开发模式启动时也会自动建表。
-
-## 对象存储（MinIO/S3，可选）
-
-默认 `STORAGE_PROVIDER=local`（`var/storage`），离线测试/演示不需要任何对象存储。
-需要多实例或集中存储时：
-
-```powershell
-# 1) 启动 MinIO（compose profile，不会默认启动）
-docker compose --profile storage up -d minio
-# 2) 装可选依赖
-pip install ".[s3]"
-# 3) 先迁移（不删本地文件，可重复跑）
-python scripts/migrate_storage_to_s3.py            # dry-run 看数量
-python scripts/migrate_storage_to_s3.py --apply --verify
-# 4) 切配置并重启
-#    .env: STORAGE_PROVIDER=s3 + S3_ENDPOINT_URL/S3_ACCESS_KEY/S3_SECRET_KEY/S3_BUCKET
-```
-
-- 两种后端 key 规则一致（`{prefix}/{sha[:2]}/{sha}{ext}`），迁移是 1:1 上传；迁移脚本会自动建桶（私有，不设公开策略）；\n- `S3_ENDPOINT_URL` 必填：漏配会直接报错而不是静默回落 AWS；确实要连 AWS 默认端点需 `S3_ALLOW_AWS_DEFAULT=true`；
-- 桶必须**私有**：业务不生成预签名 URL，原件仍走 `GET /reports/{id}/original`（org 校验 + 审计）；
-- `downgrade` 不影响对象存储；切回 `local` 时旧本地文件仍在（迁移脚本不删本地）。
-
-## 多租户与权限矩阵（v0.7）
-
-**岗位**（`app/core/roles.py`）：
-
-| 角色 | 能做什么 |
-| --- | --- |
-| 咨询师 `consultant` | 上传/重解析、三门禁、生成方案、打卡；查看全部业务数据 |
-| 审核 `reviewer` | 只读查看报告/原件/方案/指南/复评/打卡；**签发/退回**（门禁 4） |
-| 管理员 `admin` | 全部业务操作 + 指南导入 + 评测；小机构可代班 |
-
-- 服务端强制：写接口用 `require_role(...)`，角色不足返回 `403 PERMISSION_DENIED`；前端只做显隐，不是权限边界。
-- 机构隔离：所有按 id 取对象的 service（报告/方案/指南/客户）都要求 `org_id`，跨机构与不存在统一 `404 NOT_FOUND`；
-  平台公共指南（`org_id` 为空）对所有机构只读。
-- `GET /api/v1/me` 返回 `{email, name, role, role_label, org_id, org_name}`，SPA 顶栏据此显示岗位并提供**演示身份切换**
-  （`manager@example.com` / `consultant@example.com` / `reviewer@example.com`，与后端 `DEMO_ROLE_USERS` 同步）。
-- 额外 seed 一个第二机构 `demo-b` + `tenantb-admin@example.com`（管理员），现场可用 `X-User-Email` 演示「跨机构 id 一律 404」；
-  SPA 切换器仍只列 demo 机构三角色。
-- `is_active=false` 的账号调用任意接口（含旧版 `/legacy/*` 页面）返回 403；未知邮箱 404。
-- 指南唯一约束是 `(org_id, title, version)`（`0004_guideline_org_unique`）：两个机构可各自导入同名同版本指南，不会互相复用/串写分片。
-- PDF.js 原件请求带 `X-User-Email`（`httpHeaders`），审计 actor 与跨机构校验都按当前演示身份。
-- 迁移：`0003_user_roles` 把历史 `health_manager` 迁为 `consultant`（downgrade 有损，回滚优先恢复备份）；
-  `0004_guideline_org_unique` 调整指南唯一约束（有跨机构同名数据时降级会显式拒绝）。
-  公共指南（`org_id=NULL`）唯一性由应用查询保证（DB 唯一约束对 NULL 不生效）。
-- 遗留：`X-User-Email` 可伪造（H5），真实 SSO/OAuth 仍是 P1；评测数据是全局的，所以评测入口只给管理员。
-
-## 接口限流（v0.8）
-
-单进程内存滑动窗口（`app/core/rate_limit.py`），只包四个敏感端点：
-
-| 端点 | 默认限额（60s 窗口） |
-| --- | --- |
-| `GET /api/v1/intake/reports/{id}/original` | 30 次/用户 |
-| `POST /api/v1/plans/{id}/tasks/{task_id}/checkins` | 60 次/用户 |
-| `GET /api/v1/customers/{id}/metric-trend` + `/review-diff` | 共享 60 次/用户 |
-
-- 超限：`429` + `{code: "RATE_LIMITED", detail: {retry_after_s}}` + `Retry-After` 秒数；**429 不写审计**（避免越限越写）。
-- 顺序固定：认证 404 → 角色 403 → 限流 429 → 业务；限流检查在端点函数第一行，不依赖 FastAPI 子依赖顺序。
-- 配置：`RATE_LIMIT_ENABLED`、`RATE_LIMIT_ORIGINAL_PER_MIN`、`RATE_LIMIT_CHECKIN_PER_MIN`、`RATE_LIMIT_REVIEW_PER_MIN`、
-  `RATE_LIMIT_WINDOW_SECONDS`；0/负数启动报错。前端 PDF 原件 429 显示中文提示。
-- 局限：计数在进程内，多 worker/多实例各自计数，总限额 = 单进程限额 × 进程数；需要全局一致时另做 Redis 限流。
-  `X-User-Email` 可伪造，限流只防同一合法身份被脚本放大，不是抗攻击边界。
-
-## 复评审计与运维面（v0.9）
-
-- **复评读取审计**：`GET /api/v1/customers/{id}/metric-trend` 与 `/review-diff` 成功后各写一条
-  `audit_log(action="review.view", object_type="customer", object_id=customer_id)`，`after.endpoint` 区分端点；
-  `metric-trend` 还记**实际命中**的 `codes`/`limit`（不原样落用户输入）。404、429 不写；actor 来自当前身份，不是默认管理员。
-- **API 文档开关**：`ENABLE_API_DOCS`（默认 true）+ `APP_ENV`；`APP_ENV=prod`/`production` 强制关闭
-  `/docs`、`/redoc`、`/openapi.json` 均 404（`redoc` 已加入 SPA 保留前缀，不会被兜底成 index.html）。
-- **health 运维面**：`/health` 公开；`/health/deps`、`/health/workers` 在 `HEALTH_TOKEN` 非空时必须带
-  `X-Health-Token`（至少 16 字符，1–15 字符会启动失败；首尾空白去除；恒定时间比较），为空时仅允许本机与测试客户端。
-  反向代理部署请配 token（不信任 `X-Forwarded-For`）。
-
-## Celery 异步解析（v0.10）
-
-默认 `TASK_MODE=inline`（同步、零依赖）。需要上传不阻塞时切队列：
-
-```powershell
-# 0) 装队列依赖（已装可跳过）
-pip install -e ".[queue]"
-# 1) Redis（WSL 或 docker compose 二选一）
-wsl -d Ubuntu -u root -e systemctl start redis-server     # 或 docker compose up -d redis
-# 2) 启动 worker（Windows 必须 --pool=solo；celery 不在 PATH 时用 python -m celery）
-python -m celery -A app.core.celery_app worker --loglevel=INFO --pool=solo
-# 3) .env 改 TASK_MODE=celery 并重启 API
-```
-
-> 依赖装在共享 `.pylibs` 时，先设 `$env:PYTHONPATH` 指向它，并用同一个 Python 解释器跑 `python -m celery`。
-
-- 只把报告解析（上传/重解析）放队列；指南入库、评测仍同步。
-- 上传/重解析返回 job `queued`；worker 按 job 条件认领（queued→running），重复投递只执行一次；
-  失联 worker 的 running job 超过 `CELERY_STALE_AFTER_SECONDS`（默认 3600）可被重新认领。
-- 投递失败（Redis 不可用）返回 `503 JOB_QUEUE_UNAVAILABLE`，报告/job 保留 queued，重传同一文件可补投；
-  broker 挂时投递会先耗数秒连接超时再转 503，不是无限等待。
-- 前端报告详情在 queued/running 时每 2s 轮询，终态停止。
-- 回滚：`.env` 改回 `TASK_MODE=inline` 并重启，停 worker；无数据库迁移。
+> 如果这个项目对你有帮助，欢迎点一个 Star ⭐

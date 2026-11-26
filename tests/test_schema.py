@@ -239,6 +239,10 @@ def test_guideline_org_unique_downgrade_refuses_cross_org_duplicates():
 
     with pytest.raises(RuntimeError, match="跨机构同名同版本指南"):
         with engine.begin() as conn:
-            modules[-1].op = Operations(MigrationContext.configure(conn))
-            modules[-1].downgrade()
+            # 0005 是 password_hash，不是本用例要验证的 0004；按 revision 精确取
+            guideline_migration = next(
+                module for module in modules if module.revision == "0004_guideline_org_unique"
+            )
+            guideline_migration.op = Operations(MigrationContext.configure(conn))
+            guideline_migration.downgrade()
     engine.dispose()

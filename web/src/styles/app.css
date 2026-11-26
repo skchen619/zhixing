@@ -32,33 +32,61 @@ a { color: var(--brand-2); text-decoration: none; }
 .shell { min-height: 100vh; }
 
 .shell-side {
-  background: #1f3864;
+  background:
+    radial-gradient(120% 80% at 0% 0%, rgba(77, 139, 208, 0.35), transparent 58%),
+    linear-gradient(180deg, #1c355e 0%, #152a4a 100%);
   color: #e8eef6;
   display: flex;
   flex-direction: column;
-  padding: 14px 10px;
+  padding: 16px 12px 14px;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 8px 0 24px rgba(15, 35, 60, 0.12);
 }
 
-.brand { display: flex; align-items: center; gap: 10px; padding: 6px 10px 18px; }
+.brand { display: flex; align-items: center; gap: 12px; padding: 6px 10px 22px; }
 .brand-mark {
-  width: 32px; height: 32px; border-radius: 9px;
-  background: linear-gradient(135deg, #4d8bd0, #2e5c8a);
+  width: 38px; height: 38px; border-radius: 12px;
+  background: linear-gradient(135deg, #6aa7e8, #2e5c8a);
+  box-shadow: 0 6px 16px rgba(20, 60, 110, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.3);
   display: inline-flex; align-items: center; justify-content: center;
-  font-weight: 700; color: #fff;
+  font-weight: 700; color: #fff; font-size: 18px;
 }
 .brand-text { display: flex; flex-direction: column; line-height: 1.2; }
-.brand-text strong { font-size: 16px; letter-spacing: 2px; }
+.brand-text strong { font-size: 17px; letter-spacing: 2px; }
 .brand-text small { font-size: 11px; color: #a9bed8; }
 
+.nav-caption {
+  padding: 0 12px 8px; font-size: 10px; letter-spacing: 0.18em;
+  color: #8fa9c6; text-transform: uppercase;
+}
 .shell-menu { background: transparent; border: none; flex: 1; }
 .shell-menu .el-menu-item {
-  color: #c9d8ea; border-radius: 8px; margin: 2px 4px; height: 40px; line-height: 40px;
+  color: #c9d8ea; border-radius: 10px; margin: 3px 4px; height: 44px; line-height: 44px;
+  display: flex; align-items: center; gap: 10px; padding-left: 12px !important;
+  transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease;
 }
-.shell-menu .el-menu-item:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
-.shell-menu .el-menu-item.is-active { background: rgba(76, 139, 208, 0.28); color: #fff; font-weight: 600; }
+.shell-menu .el-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08); color: #fff; transform: translateX(2px);
+}
+.shell-menu .el-menu-item.is-active {
+  background: linear-gradient(90deg, rgba(76, 139, 208, 0.45), rgba(76, 139, 208, 0.18));
+  color: #fff; font-weight: 600;
+  box-shadow: inset 3px 0 0 #7fb8f0, 0 4px 12px rgba(10, 30, 60, 0.18);
+}
+.nav-icon { width: 18px; height: 18px; flex: 0 0 18px; opacity: 0.9; }
+.shell-menu .el-menu-item.is-active .nav-icon { opacity: 1; }
 
-.shell-side-foot { padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
-.shell-side-foot a { color: #8fa9c6; }
+.shell-side-foot {
+  margin-top: auto; padding: 14px 12px 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex; flex-direction: column; gap: 8px; font-size: 12px;
+}
+.side-status { display: flex; align-items: center; gap: 7px; color: #8fa9c6; }
+.status-dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: #5fd39a; box-shadow: 0 0 0 3px rgba(95, 211, 154, 0.14);
+}
+.shell-side-foot a { color: #8fa9c6; width: fit-content; }
 .shell-side-foot a:hover { color: #fff; }
 
 .shell-top {
@@ -74,6 +102,47 @@ a { color: var(--brand-2); text-decoration: none; }
 }
 
 .shell-main { padding: 18px 22px 28px; background: var(--bg); }
+
+/* ---------- 登录 ---------- */
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(100% 80% at 10% 0%, rgba(77, 139, 208, 0.22), transparent 60%),
+    linear-gradient(160deg, #f5f8fc 0%, #e8eef6 100%);
+}
+.login-card {
+  width: min(420px, 100%);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 32px;
+  box-shadow: 0 20px 60px rgba(31, 56, 100, 0.14);
+}
+.login-brand { display: flex; align-items: center; gap: 14px; margin-bottom: 26px; }
+.login-brand .brand-mark {
+  width: 44px; height: 44px; border-radius: 13px;
+  background: linear-gradient(135deg, #4d8bd0, #1f3864);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 21px; font-weight: 700;
+}
+.login-brand h1 { margin: 0; font-size: 24px; letter-spacing: 4px; color: var(--brand); }
+.login-brand p { margin: 4px 0 0; color: var(--ink-2); font-size: 12px; }
+.login-form { display: flex; flex-direction: column; gap: 14px; }
+.login-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.login-form input {
+  height: 40px; border: 1px solid var(--line); border-radius: 9px;
+  padding: 0 12px; font-size: 14px; color: var(--ink); outline: none;
+}
+.login-form input:focus { border-color: var(--brand-2); box-shadow: 0 0 0 3px rgba(46, 92, 138, 0.12); }
+.login-error { margin: 0; color: var(--danger); font-size: 13px; }
+.login-loading { color: var(--ink-2); font-size: 13px; padding: 8px 0; }
+.login-sso { display: flex; flex-direction: column; gap: 12px; }
+.login-submit { width: 100%; height: 42px; margin-top: 4px; font-weight: 600; }
+.login-hint { margin: 20px 0 0; color: var(--ink-2); font-size: 12px; line-height: 1.8; }
+.login-hint code { color: var(--brand-2); }
 /* ---------- 通用 ---------- */
 .btn {
   border: 1px solid var(--line); background: #fff; color: var(--ink);
@@ -192,7 +261,13 @@ a { color: var(--brand-2); text-decoration: none; }
 .metric-table input[data-role='metric-value'].changed {
   border-color: var(--warn); background: #fffaf2;
 }
-.metric-table .quote { max-width: 340px; color: var(--ink-2); font-size: 12px; line-height: 1.5; }
+/* 9 列在窄栏放不下：容器横向滚动，引文列允许换行，别把面板撑破 */
+.metric-scroll { overflow-x: auto; }
+.metric-scroll .metric-table { min-width: 900px; }
+.metric-table td.quote {
+  max-width: 340px; white-space: normal; word-break: break-word;
+  color: var(--ink-2); font-size: 12px; line-height: 1.5;
+}
 
 .tag.judge-high { background: #fbeaea; color: var(--danger); border-color: #f0cccc; }
 .tag.judge-low { background: #eef5fc; color: var(--brand-2); border-color: #cfe2f6; }
@@ -230,15 +305,34 @@ code {
 .dialog textarea:focus { border-color: var(--brand-2); }
 /* 表格内的操作按钮要紧凑，别把行高撑起来 */
 .data-table .btn { padding: 4px 12px; font-size: 12px; border-radius: 7px; }
+.danger-link { color: var(--danger); }
+.danger-link:hover { color: #b42318; }
 /* ---------- 核对页双栏 + PDF 原件查看器 ---------- */
 .review-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
+  /* 左右两栏用同一个高度，底部才会齐；窄屏下面会解除固定高度 */
+  --review-height: max(420px, calc(100vh - 170px));
 }
-.review-pane { position: sticky; top: 12px; }
-.review-pane-card { max-height: calc(100vh - 32px); overflow: auto; }
+.review-pane { position: sticky; top: 12px; align-self: start; height: var(--review-height); }
+/* 只让内部 .pdf-stage 滚；外层再 auto 会多出一条左侧滚动条 */
+.review-pane-card { height: var(--review-height); max-height: var(--review-height); overflow: hidden; }
+/* 右侧门禁独立滚动：左边原件固定，滚指标时不用整页上下跑 */
+.review-body {
+  min-width: 0;
+  height: var(--review-height);
+  max-height: var(--review-height);
+  overflow-y: auto;
+  padding-right: 6px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #c8d3df transparent;
+}
+.review-body::-webkit-scrollbar { width: 10px; }
+.review-body::-webkit-scrollbar-thumb { background: #c8d3df; border-radius: 6px; }
+.review-body::-webkit-scrollbar-track { background: transparent; }
 .pdf-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .pdf-toolbar .btn { padding: 4px 10px; font-size: 12px; }
 .pdf-page input {
@@ -246,7 +340,7 @@ code {
   font-size: 12px; text-align: center;
 }
 .pdf-zoom { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ink-2); font-size: 12px; }
-.pdf-stage { overflow: auto; max-height: calc(100vh - 180px); }
+.pdf-stage { overflow: auto; max-height: calc(var(--review-height) - 110px); }
 .pdf-canvas-wrap { position: relative; width: fit-content; }
 .pdf-canvas-wrap canvas { display: block; box-shadow: 0 2px 12px rgba(15, 35, 60, 0.12); background: #fff; }
 .pdf-hit {
@@ -264,7 +358,9 @@ code {
 .pdf-error { color: var(--danger); }
 @media (max-width: 1180px) {
   .review-layout { grid-template-columns: minmax(0, 1fr); }
-  .review-pane { position: static; }
+  .review-pane { position: static; height: auto; }
+  .review-pane-card { height: auto; max-height: none; }
+  .review-body { height: auto; max-height: none; overflow: visible; padding-right: 0; }
   .pdf-stage { max-height: 60vh; }
 }
 /* ---------- 打卡进度 + 复评趋势 ---------- */

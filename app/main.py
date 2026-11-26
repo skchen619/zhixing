@@ -10,10 +10,10 @@ import secrets
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 from sqlalchemy import text
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.routes import api_router
 from app.core import bootstrap
@@ -22,8 +22,6 @@ from app.core.db import engine
 from app.core.errors import AppError, ErrorCode
 from app.core.storage import get_storage
 from app.llm.registry import get_llm
-from app.web.views import STATIC_DIR
-from app.web.views import router as web_router
 
 logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("zhixing")
@@ -64,7 +62,7 @@ def create_app() -> FastAPI:
         and settings.app_env.strip().lower() not in {"prod", "production"}
     )
     app = FastAPI(
-        title="知衡 · 检后健康干预平台",
+        title="智行 · 检后健康干预平台",
         description=(
             "体检报告 → 指标结构化 → 人工核对 → 可溯源干预方案 → 28 天计划 → 评测闭环。\n\n"
             "演示身份：所有接口默认使用 .env 里的演示账号，可用 `X-User-Email` 头切换。"
@@ -94,6 +92,12 @@ def create_app() -> FastAPI:
         # API 响应（含 404/错误 JSON）一律不缓存：原件/报告接口都带 PII，错误响应也不能进浏览器缓存
         if request.url.path.startswith("/api/"):
             response.headers.setdefault("Cache-Control", "no-store")
+        # SPA 入口必须每次回源校验，否则新构建的 index.html 会被旧缓存挡住；
+        # assets 是带 hash 的静态文件，可以长缓存。
+        elif request.url.path == "/":
+            response.headers.setdefault("Cache-Control", "no-cache")
+        elif request.url.path.startswith("/assets/"):
+            response.headers.setdefault("Cache-Control", "public, max-age=31536000, immutable")
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
@@ -102,10 +106,7 @@ def create_app() -> FastAPI:
         return response
 
     app.include_router(api_router)
-    # 旧版 Jinja2 页面挪到 /legacy/*：换 SPA 期间保留一个版本做回滚兜底，验收后再决定是否删除
-    app.include_router(web_router, prefix="/legacy")
-    # 前端：静态资源 + 服务端渲染页面（/static 与 6 个页面路由，见 app/web/views.py）
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+    # 前端：只托管 Vue 3 SPA 构建产物（dist 不入库）
     # Vue 3 SPA 的构建产物（assets 由 vite 生成）。check_dir=False：构建产物可能晚于进程启动才生成，
     # 不在这里抛错，重新 build 后无需重启服务；文件不存在时自然 404。
     app.mount("/assets", StaticFiles(directory=str(WEB_DIST / "assets"), check_dir=False), name="web-assets")
@@ -162,12 +163,6 @@ def create_app() -> FastAPI:
         }
 
     # 必须最后注册：catch-all 会把「注册在它之后的路由」全部吞掉（/health 就曾因此变成 503）
-    # 必须最后注册：catch-all 会把「注册在它之后的路由」全部吞掉（/health 就曾因此变成 503）
-    @app.get("/legacy", include_in_schema=False)
-    def legacy_root_redirect():
-        # /legacy（无尾斜杠）不该 404：浏览器手输地址时定向到正式路径
-        return RedirectResponse("/legacy/", status_code=307)
-
     @app.get("/{path:path}", include_in_schema=False)
     def spa_fallback(path: str):
         if path.startswith(_RESERVED_PREFIXES):
@@ -175,14 +170,9 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404)
         index_html = WEB_DIST / "index.html"
         if not index_html.exists():
-            # 没构建前端时，旧版页面（/legacy/*）里的绝对链接 /reports 不应掉进 503 死胡同：
-            # 前 4 个页面在旧版里都有对应页，直接 302 到 /legacy/ 同名路径，回滚兜底才真的可用。
-            head = path.split("/", 1)[0]
-            if head in ("reports", "plans", "search", "guidelines"):
-                return RedirectResponse(f"/legacy/{path}", status_code=307)
             raise HTTPException(
                 status_code=503,
-                detail="前端未构建：请先在 web/ 目录执行 `npm install && npm run build`（或临时访问 /legacy/ 使用旧版页面）",
+                detail="前端未构建：请先在 web/ 目录执行 `npm install && npm run build`",
             )
         return FileResponse(index_html)
 

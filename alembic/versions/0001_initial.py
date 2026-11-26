@@ -16,9 +16,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 from app.models.base import EmbeddingType
 
 # 维度写死而不是读 settings：历史迁移必须能在「配置/模型已经改过」的未来继续可回放

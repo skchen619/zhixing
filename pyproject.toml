@@ -8,7 +8,7 @@ include = ["app*"]
 [project]
 name = "zhixing"
 version = "0.1.0"
-description = "知衡 · 检后健康干预平台（骨架版）"
+description = "智行 · 检后健康干预平台（骨架版）"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.110",
@@ -25,10 +25,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pypdf>=4.2", "fpdf2>=2.7", "pillow>=10"]
+dev = ["pytest>=8", "pytest-cov==7.1.0", "ruff==0.17.6", "PyJWT[crypto]>=2.8", "pypdf>=4.2", "fpdf2>=2.7", "pillow>=10"]
 pg = ["psycopg[binary]>=3.1", "pgvector>=0.2"]
 queue = ["celery>=5.3", "redis>=5"]
 s3 = ["boto3>=1.34"]
+oidc = ["PyJWT[crypto]>=2.8"]
 
 
 [tool.pytest.ini_options]
@@ -39,4 +40,20 @@ filterwarnings = ["ignore::DeprecationWarning"]
 [tool.ruff]
 line-length = 110
 target-version = "py311"
+exclude = []
+extend-exclude = [".tmp", "var", "web"]
+
+[tool.ruff.lint]
+# 先守住 import / 未定义 / 未使用 / 排序这些真实问题；
+# B/UP/RUF 等风格迁移另立 feature，避免一次改几百处。
+select = ["E4", "E7", "E9", "F", "I"]
+
+
+[tool.coverage.run]
+source = ["app"]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true
 

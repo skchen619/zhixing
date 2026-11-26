@@ -1,5 +1,35 @@
 services:
+  app:
+    build: .
+    container_name: zhixing-app
+    environment:
+      APP_ENV: prod
+      AUTH_MODE: ${AUTH_MODE:-session}
+      # 必须由部署者设置；缺省直接报错，避免公开默认密钥
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET (openssl rand -hex 32)}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?set DEMO_PASSWORD}
+      SEED_DEMO: ${SEED_DEMO:-1}
+      # 可选 OIDC：AUTH_MODE=oidc 时传入
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+      OIDC_SCOPES: ${OIDC_SCOPES:-openid email profile}
+      OIDC_PROVIDER_NAME: ${OIDC_PROVIDER_NAME:-企业 SSO}
+      DATABASE_URL: sqlite:////app/var/dev.db
+      STORAGE_DIR: /app/var/storage
+      LLM_PROVIDER: fake
+      OCR_PROVIDER: fake
+      TASK_MODE: inline
+      TRUSTED_HOSTS: 127.0.0.1,localhost
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - appdata:/app/var
+    restart: unless-stopped
+
   db:
+    profiles: ["pg"]
     image: pgvector/pgvector:pg16
     container_name: zhixing-db
     environment:
@@ -7,7 +37,7 @@ services:
       POSTGRES_PASSWORD: zhixing
       POSTGRES_DB: zhixing
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -17,11 +47,12 @@ services:
       retries: 20
 
   redis:
+    profiles: ["queue"]
     image: redis:7.4-alpine
     container_name: zhixing-redis
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redisdata:/data
 
@@ -40,5 +71,7 @@ services:
     volumes: ["miniodata:/data"]
 
 volumes:
+  appdata:
   pgdata:
   redisdata:
+  miniodata:

@@ -7,6 +7,7 @@ export type Action =
   | 'report.gate2'
   | 'report.gate3'
   | 'report.reparse'
+  | 'report.delete'
   | 'report.generate'
   | 'plan.approve'
   | 'plan.reject'
@@ -19,6 +20,7 @@ const ACTION_ROLES: Record<Action, readonly Role[]> = {
   'report.gate2': ['consultant', 'admin'],
   'report.gate3': ['consultant', 'admin'],
   'report.reparse': ['consultant', 'admin'],
+  'report.delete': ['consultant', 'admin'],
   'report.generate': ['consultant', 'admin'],
   'plan.approve': ['reviewer', 'admin'],
   'plan.reject': ['reviewer', 'admin'],

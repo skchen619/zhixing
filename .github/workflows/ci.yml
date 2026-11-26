@@ -1,0 +1,151 @@
+name: ci
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: pytest + ruff + vitest + e2e + build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      # CI 不连真实模型/对象存储；conftest 里还会再钉一次测试环境
+      LLM_PROVIDER: fake
+      TASK_MODE: inline
+      STORAGE_PROVIDER: local
+      RATE_LIMIT_ENABLED: "true"
+      APP_ENV: dev
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install backend deps
+        run: |
+          python -m pip install --upgrade pip
+          # queue extra 是必需：tests/test_celery_queue.py 会 import celery
+          pip install -e ".[dev,queue,oidc]"
+
+      - name: Ruff
+        run: ruff check app tests scripts alembic
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install frontend deps
+        working-directory: web
+        run: npm ci
+
+      - name: Frontend unit tests
+        working-directory: web
+        run: npm test
+
+      - name: Frontend typecheck + build
+        working-directory: web
+        run: npm run build
+
+      - name: Cache Playwright browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+
+      - name: Install Playwright browser
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: E2E smoke
+        working-directory: web
+        run: npm run test:e2e
+
+      - name: Upload Playwright artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-artifacts
+          path: |
+            web/test-results
+            web/playwright-report
+          if-no-files-found: ignore
+
+      - name: Backend tests + coverage
+        # 放在 build 之后：tests/test_spa.py 需要 web/dist 才会跑完整用例
+        # 覆盖率门槛由 pyproject 的 [tool.coverage.report] fail_under 统一控制
+        run: pytest --cov=app --cov-report=term-missing
+
+      - name: Byte-compile
+        run: python -m compileall -q app tests
+
+  docker:
+    name: docker build + smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t zhixing:ci .
+
+      - name: Validate compose
+        env:
+          SESSION_SECRET: ci-session-secret-at-least-32-characters
+          DEMO_PASSWORD: ci-demo-password
+        run: docker compose --profile pg --profile queue --profile storage config --quiet
+
+      - name: Run container
+        run: |
+          docker run -d --name zhixing-ci -p 127.0.0.1:8000:8000 \
+            -e APP_ENV=prod -e SESSION_SECRET=ci-session-secret-at-least-32-characters \
+            -e DEMO_PASSWORD=ci-demo-password zhixing:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8000/health
+          index=$(curl -fsS http://127.0.0.1:8000/)
+          echo "$index" | grep -q '<title>智行'
+          asset=$(echo "$index" | sed -n 's/.*src="\([^"]*\/assets\/[^"]*\.js\)".*/\1/p' | head -1)
+          test -n "$asset"
+          curl -fsS "http://127.0.0.1:8000$asset" >/dev/null
+          test "$(docker exec zhixing-ci id -u)" = "10001"
+
+      - name: OIDC config smoke
+        run: |
+          docker run --rm \
+            -e APP_ENV=prod -e AUTH_MODE=oidc -e SEED_DEMO=0 \
+            -e SESSION_SECRET=ci-oidc-session-secret-32characters \
+            -e OIDC_ISSUER=https://idp.example.test \
+            -e OIDC_CLIENT_ID=zhixing-ci \
+            -e OIDC_REDIRECT_URI=https://app.example.test/api/v1/auth/oidc/callback \
+            zhixing:ci python -c "from app.api.auth import auth_config; assert auth_config()['auth_mode'] == 'oidc'"
+
+      - name: Dump container logs
+        if: failure()
+        run: docker logs zhixing-ci 2>/dev/null || true
+
+      - name: Remove container
+        if: always()
+        run: docker rm -f zhixing-ci 2>/dev/null || true

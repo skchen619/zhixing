@@ -42,7 +42,7 @@ def _load_dotenv() -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="知衡离线评测跑批")
+    parser = argparse.ArgumentParser(description="智行离线评测跑批")
     parser.add_argument("--dataset", default="data/eval/base", help="评测集目录（相对项目根）")
     parser.add_argument("--limit", type=int, default=None,
                         help="只跑前 N 条（按 ext→qa→refusal 轮转排序，limit=3 覆盖三类）")

@@ -10,12 +10,14 @@ vi.mock('vue-router', () => ({
 const listReportsMock = vi.fn()
 const uploadReportMock = vi.fn()
 const reparseMock = vi.fn()
+const deleteReportMock = vi.fn()
 
 vi.mock('@/api/endpoints', () => ({
   intakeApi: {
     listReports: (...args: unknown[]) => listReportsMock(...args),
     uploadReport: (...args: unknown[]) => uploadReportMock(...args),
     reparse: (...args: unknown[]) => reparseMock(...args),
+    deleteReport: (...args: unknown[]) => deleteReportMock(...args),
   },
 }))
 
@@ -40,6 +42,7 @@ beforeEach(() => {
   listReportsMock.mockReset().mockResolvedValue({ items: ROWS, total: ROWS.length })
   uploadReportMock.mockReset()
   reparseMock.mockReset()
+  deleteReportMock.mockReset().mockResolvedValue({ deleted: true, report_id: 'rep_2' })
 })
 
 async function mountReady() {
@@ -74,6 +77,37 @@ describe('报告列表', () => {
 
     await buttons[0].trigger('click')
     expect(pushMock).toHaveBeenCalledWith('/reports/rep_1')
+  })
+
+  it('失败/未确认报告可以删除，确认后调用 DELETE 并刷新', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = await mountReady()
+    const deleteButtons = wrapper.findAll('button').filter((item) => item.text() === '删除')
+    expect(deleteButtons.length, '失败/未确认行都要有删除入口').toBe(2)
+
+    await deleteButtons[0].trigger('click')
+    await flushPromises()
+
+    expect(deleteReportMock).toHaveBeenCalledWith('rep_1')
+    expect(listReportsMock).toHaveBeenCalledTimes(2)
+    confirmSpy.mockRestore()
+  })
+
+  it('取消确认时不会调用删除接口', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const wrapper = await mountReady()
+    const deleteButton = wrapper.findAll('button').find((item) => item.text() === '删除')
+    await deleteButton!.trigger('click')
+    await flushPromises()
+
+    expect(deleteReportMock).not.toHaveBeenCalled()
+    confirmSpy.mockRestore()
+  })
+
+  it('审核角色看不到删除按钮', async () => {
+    asRole('reviewer')
+    const wrapper = await mountReady()
+    expect(wrapper.findAll('button').some((item) => item.text() === '删除')).toBe(false)
   })
 
   it('按状态筛选会带 status 重新请求', async () => {

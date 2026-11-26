@@ -10,13 +10,11 @@ import io
 
 import pytest
 from PIL import Image
-from sqlalchemy import select
 
 from app.core.config import settings
 from app.models.base import utcnow
 from app.models.domain import Org
 from app.modules.intake import service
-from app.modules.intake.ocr import FakeOCR
 
 
 def _scan_pdf() -> bytes:
@@ -44,7 +42,6 @@ def test_upload_over_size_limit_is_rejected(client, monkeypatch):
 # --------------------------------------------------------------------------- #
 def test_failed_report_reparse_has_attempt_cap(db, org_id, monkeypatch):
     from app.core.errors import AppError
-    from app.models.ops import Job
     from app.modules.intake import pipeline
 
     class _AlwaysFail:
@@ -85,7 +82,7 @@ def test_render_page_images_caps_pixels(monkeypatch):
 
     monkeypatch.setattr(settings, "ocr_max_pixels", 2_000_000)
     doc = pymupdf.open()
-    page = doc.new_page(width=4000, height=4000)  # 巨型页
+    doc.new_page(width=4000, height=4000)  # 巨型页
     data = doc.tobytes()
     doc.close()
 
@@ -191,13 +188,3 @@ def test_spa_csp_header(client):
     assert "script-src 'self'" in csp
     # 核对页 PDF.js 需要模块 worker（自托管），CSP 只放宽 worker-src，不放宽 script-src
     assert "worker-src 'self' blob:" in csp
-
-
-# --------------------------------------------------------------------------- #
-# S9：旧版检索页不能用 innerHTML 拼召回原文（同源存储型 XSS）
-# --------------------------------------------------------------------------- #
-def test_legacy_search_js_has_no_innerhtml():
-    from pathlib import Path
-
-    js = (Path(__file__).resolve().parents[1] / "static" / "js" / "page-search.js").read_text("utf-8")
-    assert "innerHTML" not in js, "召回原文必须用 textContent 渲染，不能拼 HTML"

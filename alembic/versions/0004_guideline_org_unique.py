@@ -7,8 +7,9 @@ Revises: 0003_user_roles
 机构 A 已存在的同名同版本指南会被唯一约束挡住（或更糟：复用 A 的行）。
 改成 (org_id, title, version)：公共指南 org_id 为 NULL，SQLite/PG 均允许 NULL 参与唯一约束。
 """
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 revision: str = "0004_guideline_org_unique"
 down_revision: str | None = "0003_user_roles"

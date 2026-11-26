@@ -29,6 +29,9 @@ from app.core.bootstrap import (  # noqa: E402
     ensure_demo_tenant_b,
     normalize_legacy_roles,
 )
+from app.core.bootstrap import (  # noqa: E402
+    ensure_schema as ensure_columns,
+)
 from app.core.config import settings  # noqa: E402
 from app.core.db import SessionLocal, engine  # noqa: E402
 from app.core.seed import seed_demo_guideline, seed_metric_dict  # noqa: E402
@@ -44,6 +47,7 @@ def ensure_schema(reset: bool) -> None:
         Base.metadata.drop_all(engine)
         print("[+] 已清空 SQLite 开发库（含所有表）")
     Base.metadata.create_all(engine)
+    ensure_columns()
 
 
 def bootstrap(reset: bool = False) -> dict[str, int]:
@@ -74,7 +78,7 @@ def bootstrap(reset: bool = False) -> dict[str, int]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="知衡 · 检后健康干预平台开发环境初始化")
+    parser = argparse.ArgumentParser(description="智行 · 检后健康干预平台开发环境初始化")
     parser.add_argument("--reset", action="store_true", help="先清空再重建（仅 SQLite 开发库）")
     args = parser.parse_args(argv)
 

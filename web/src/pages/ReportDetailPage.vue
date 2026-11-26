@@ -375,7 +375,7 @@ async function generatePlan() {
             <label>体检日期<input v-model="basic.report_date" type="date" /></label>
           </div>
           <div class="gate-actions">
-            <button v-if="canReview" class="btn primary" :disabled="!!busy || gate1Done || jobActive" @click="confirmBasic">
+            <button v-if="canReview" class="btn primary" :disabled="!!busy || gate1Done || jobActive || isFailed" @click="confirmBasic">
               {{ gate1Done ? '基础信息已确认' : '确认基础信息' }}
             </button>
             <span v-else class="muted small">审核角色只读，确认基础信息需咨询师操作</span>
@@ -388,56 +388,58 @@ async function generatePlan() {
             门禁 2 · 指标逐项核查
             <span class="small muted" style="margin-left: 8px">待审 {{ pendingCount }} 项</span>
           </div>
-          <table class="data-table metric-table">
-            <thead>
-              <tr>
-                <th>指标</th>
-                <th>原值</th>
-                <th>采纳值</th>
-                <th>单位</th>
-                <th>参考区间</th>
-                <th>判定</th>
-                <th>审核状态</th>
-                <th>置信度</th>
-                <th>原文引文</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in metrics" :key="row.metric_code">
-                <td>
-                  <div>{{ row.name_cn || row.metric_code }}</div>
-                  <div class="muted small">{{ row.metric_code }}</div>
-                </td>
-                <td>{{ row.value_num ?? '—' }}</td>
-                <td>
-                  <input
-                    v-model="drafts[row.metric_code]"
-                    data-role="metric-value"
-                    type="text"
-                    :class="{ changed: isChanged(row) }"
-                  />
-                </td>
-                <td>{{ row.unit || '—' }}</td>
-                <td>{{ row.ref_low ?? '—' }} ~ {{ row.ref_high ?? '—' }}</td>
-                <td><span class="tag" :class="`judge-${row.judgment}`">{{ JUDGMENT_TEXT[row.judgment] ?? row.judgment }}</span></td>
-                <td>{{ row.review_status }}</td>
-                <td>{{ Math.round((row.confidence ?? 0) * 100) }}%</td>
-                <td class="quote">
-                  {{ row.source_quote || '—' }}
-                  <button
-                    v-if="row.page_no"
-                    class="btn link"
-                    data-role="locate-original"
-                    @click="openOriginal(row.page_no, row.source_quote || undefined)"
-                  >
-                    第 {{ row.page_no }} 页
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="metric-scroll">
+            <table class="data-table metric-table">
+              <thead>
+                <tr>
+                  <th>指标</th>
+                  <th>原值</th>
+                  <th>采纳值</th>
+                  <th>单位</th>
+                  <th>参考区间</th>
+                  <th>判定</th>
+                  <th>审核状态</th>
+                  <th>置信度</th>
+                  <th>原文引文</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in metrics" :key="row.metric_code">
+                  <td>
+                    <div>{{ row.name_cn || row.metric_code }}</div>
+                    <div class="muted small">{{ row.metric_code }}</div>
+                  </td>
+                  <td>{{ row.value_num ?? '—' }}</td>
+                  <td>
+                    <input
+                      v-model="drafts[row.metric_code]"
+                      data-role="metric-value"
+                      type="text"
+                      :class="{ changed: isChanged(row) }"
+                    />
+                  </td>
+                  <td>{{ row.unit || '—' }}</td>
+                  <td>{{ row.ref_low ?? '—' }} ~ {{ row.ref_high ?? '—' }}</td>
+                  <td><span class="tag" :class="`judge-${row.judgment}`">{{ JUDGMENT_TEXT[row.judgment] ?? row.judgment }}</span></td>
+                  <td>{{ row.review_status }}</td>
+                  <td>{{ Math.round((row.confidence ?? 0) * 100) }}%</td>
+                  <td class="quote">
+                    {{ row.source_quote || '—' }}
+                    <button
+                      v-if="row.page_no"
+                      class="btn link"
+                      data-role="locate-original"
+                      @click="openOriginal(row.page_no, row.source_quote || undefined)"
+                    >
+                      第 {{ row.page_no }} 页
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <div class="gate-actions">
-            <button v-if="canReview" class="btn primary" :disabled="!!busy || jobActive" @click="saveMetrics">
+            <button v-if="canReview" class="btn primary" :disabled="!!busy || jobActive || isFailed || revision?.status !== 'confirmed'" @click="saveMetrics">
               {{ busy === 'metrics' ? '保存中…' : '保存核对结果' }}
             </button>
             <span v-else class="muted small">审核角色只读，指标纠偏需咨询师操作</span>
@@ -451,7 +453,7 @@ async function generatePlan() {
             全部指标核对完（待审 0）才能生效；生效会切 effective 指针并冻结快照，之后只能新建修订。
           </p>
           <div class="gate-actions">
-            <button v-if="canReview" class="btn primary" :disabled="!gate3Enabled || !!busy || jobActive" @click="confirmEffective">
+            <button v-if="canReview" class="btn primary" :disabled="!gate3Enabled || !!busy || jobActive || isFailed" @click="confirmEffective">
               {{ isEffective ? '本修订已生效' : '确认生效' }}
             </button>
             <button v-if="isEffective && canGenerate" class="btn" :disabled="busy === 'plan'" @click="generatePlan">

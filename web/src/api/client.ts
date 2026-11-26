@@ -62,13 +62,17 @@ async function handle<T>(response: Response): Promise<T> {
 /** 同源请求：开发期由 vite proxy 把 /api 转到 8000，生产由 FastAPI 同进程托管。 */
 export const api = {
   async get<T>(path: string): Promise<T> {
-    const response = await fetch(path, { headers: { Accept: 'application/json', ...identityHeaders() } })
+    const response = await fetch(path, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', ...identityHeaders() },
+    })
     return handle<T>(response)
   },
 
   async post<T>(path: string, payload?: unknown): Promise<T> {
     const response = await fetch(path, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...identityHeaders() },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     })
@@ -78,8 +82,18 @@ export const api = {
   async put<T>(path: string, payload?: unknown): Promise<T> {
     const response = await fetch(path, {
       method: 'PUT',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...identityHeaders() },
       body: payload === undefined ? undefined : JSON.stringify(payload),
+    })
+    return handle<T>(response)
+  },
+
+  async delete<T>(path: string): Promise<T> {
+    const response = await fetch(path, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json', ...identityHeaders() },
     })
     return handle<T>(response)
   },
@@ -91,7 +105,7 @@ export const api = {
     for (const [key, value] of Object.entries(fields)) {
       if (value !== undefined && value !== null && value !== '') form.append(key, value)
     }
-    const response = await fetch(path, { method: 'POST', headers: identityHeaders(), body: form })
+    const response = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: identityHeaders(), body: form })
     return handle<T>(response)
   },
 }

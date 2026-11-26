@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { ApiError, IDENTITY_STORAGE_KEY, api } from '@/api/client'
 
 export type Role = 'consultant' | 'reviewer' | 'admin'
+export type AuthMode = 'session' | 'demo' | 'oidc'
 
 export interface UserInfo {
   id: string
@@ -12,6 +13,7 @@ export interface UserInfo {
   role_label: string
   org_id: string
   org_name: string
+  auth_mode?: AuthMode
 }
 
 /** 仅演示用：与后端 app/core/roles.py 的 DEMO_ROLE_USERS 保持一致（改 email 必须两边同步）。 */
@@ -54,6 +56,7 @@ export const useSessionStore = defineStore('session', {
   state: () => ({
     user: null as UserInfo | null,
     loading: false,
+    initialized: false,
     error: '',
   }),
   getters: {
@@ -62,6 +65,8 @@ export const useSessionStore = defineStore('session', {
     userName: (state): string => state.user?.name ?? '未识别身份',
     orgName: (state): string => state.user?.org_name ?? '',
     identityEmail: (state): string => state.user?.email ?? '',
+    // 旧测试/旧后端没有 auth_mode 时按 demo 处理，避免把演示切换器藏掉
+    authMode: (state): AuthMode => state.user?.auth_mode ?? 'demo',
   },
   actions: {
     async loadMe(): Promise<void> {
@@ -87,6 +92,33 @@ export const useSessionStore = defineStore('session', {
         }
       } finally {
         this.loading = false
+        this.initialized = true
+      }
+    },
+
+    async login(email: string, password: string): Promise<void> {
+      this.loading = true
+      this.error = ''
+      try {
+        this.user = await api.post<UserInfo>('/api/v1/auth/login', { email, password })
+        this.initialized = true
+      } catch (exc) {
+        this.user = null
+        this.error = messageOf(exc)
+        throw exc
+      } finally {
+        this.loading = false
+      }
+    },
+
+    async logout(): Promise<void> {
+      try {
+        await api.post('/api/v1/auth/logout')
+      } finally {
+        this.user = null
+        this.error = ''
+        this.initialized = true
+        clearStoredEmail()
       }
     },
 

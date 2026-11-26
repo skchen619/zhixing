@@ -19,6 +19,7 @@ const ME = {
   role_label: '管理员',
   org_id: 'org_demo',
   org_name: '演示健康管理机构',
+  auth_mode: 'demo',
 }
 
 function stubMe(payload: unknown = ME) {
@@ -75,5 +76,14 @@ describe('AppShell 导航', () => {
     expect(select.findAll('option')).toHaveLength(3)
     expect((select.element as HTMLSelectElement).value).toBe('manager@example.com')
     expect(wrapper.text()).toContain('演示身份')
+  })
+
+  it('session 模式显示退出按钮，不显示演示身份切换', async () => {
+    stubMe({ ...ME, auth_mode: 'session' })
+    const wrapper = await mountShell()
+
+    expect(wrapper.find('select.identity-select').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('演示身份')
+    expect(wrapper.text()).toContain('退出登录')
   })
 })

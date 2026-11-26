@@ -11,6 +11,7 @@ const ME = {
   role_label: '管理员',
   org_id: 'org_demo',
   org_name: '演示健康管理机构',
+  auth_mode: 'demo',
 }
 
 function stubFetch(...responses: Array<{ ok?: boolean; status?: number; body: unknown }>) {

@@ -43,6 +43,9 @@ export const intakeApi = {
   reparse(id: string) {
     return api.post<ReportDetail>(`/api/v1/intake/reports/${id}/reparse`)
   },
+  deleteReport(id: string): Promise<{ deleted: boolean; report_id: string }> {
+    return api.delete(`/api/v1/intake/reports/${id}`)
+  },
 }
 
 export const planApi = {

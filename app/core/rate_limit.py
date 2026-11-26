@@ -24,6 +24,7 @@ CATEGORY_LIMITS = {
     "original": "rate_limit_original_per_min",
     "checkin": "rate_limit_checkin_per_min",
     "review": "rate_limit_review_per_min",
+    "login": "rate_limit_login_per_min",
 }
 SWEEP_EVERY = 256
 logger = logging.getLogger("zhixing.rate_limit")

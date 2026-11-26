@@ -1,4 +1,4 @@
-# 知衡 · 产品功能图 / 业务流程图 / 技术栈
+# 智行 · 产品功能图 / 业务流程图 / 技术栈
 
 > 这份文档回答三个问题：**现在产品有什么能力**（图 1）、**业务怎么跑**（图 2、图 4）、**用什么技术栈**（图 3）。
 > 所有「已实现」项都在仓库里能跑到；标 **P1** 的是明确没做的，写在文档里比藏起来更安全。
@@ -12,9 +12,9 @@
 | 报告接入与核对（5 块） | PDF 双引擎解析、竖排表格还原、**扫描件 OCR（qwen-vl-ocr，页图不落盘）**、规则+LLM 抽取、引文/页码/置信度、三级门禁、修订 rN+生效指针+快照、job/stage 断点续跑、sha256 幂等、指标乐观锁 | 扫描件页数上限 20，超限转人工拆分 |
 | 知识库与检索（5 块） | 条款级切分、text-embedding-v3 向量、BM25+向量 RRF、启发式重排、检索调试台、指南版本幂等入库、服务端引用校验、回答准入双闸门 | pgvector 真库/HNSW 只在迁移里备好，未实跑 |
 | 干预方案与计划（5 块） | 按生效修订生成、结构化 claims、强制引用、无依据拒答、28 天任务、门禁 4 签发冻结/退回 | 打卡、随访、复评、长效记忆版本 |
-| 评测与可观测（5 块） | 合成评测集（7 类难例）、四层指标、端到端引用率、外部版式巡检、成本延迟报表、ai_trace、审计日志 | 消融实验落成表、CI 回归门禁 |
-| 管理后台（Vue 3 SPA，6 页） | 工作台、报告列表/上传、报告核对（三闸门）、检索调试台、方案详情（签发/退回）、指南库；旧 Jinja2 页面在 `/legacy/*` 兜底；**三角色显隐 + 演示身份切换** | 登录（SSO）、列表分页与搜索 |
-| 工程与交付 | Alembic 22 表迁移（PG 分支含 HNSW）、SQLite 零依赖、Compose、281 pytest + 105 vitest、真模型预检 + OCR 预检（check_ocr.py）、阈值定标、原件/打卡/复评限流、复评读取审计、docs 开关与 health token、Celery 异步解析 | SSO/OAuth、等保/HIS |
+| 评测与可观测（5 块） | 合成评测集（7 类难例）、四层指标、端到端引用率、外部版式巡检、成本延迟报表、ai_trace、审计日志、CI 回归门禁 | 消融实验落成表 |
+| 管理后台（Vue 3 SPA，6+1 页） | 工作台、报告列表/上传、报告核对（三闸门）、检索调试台、方案详情（签发/退回）、指南库、登录页；**本地登录 + 可选 OIDC SSO + 三角色显隐** | 列表分页与搜索、SAML |
+| 工程与交付 | Alembic 22 表迁移（PG 分支含 HNSW）、SQLite 零依赖、Compose、多阶段 Dockerfile、301 pytest + 113 vitest + E2E + 84.92% coverage、真模型预检 + OCR 预检（check_ocr.py）、阈值定标、原件/打卡/复评限流、复评读取审计、docs 开关与 health token、Celery 异步解析 | 等保/HIS、真实 IdP 联调 |
 
 ## 二、业务流程图
 
@@ -41,7 +41,7 @@
 
 | 层 | 组件 | 版本 | 为什么是它 |
 | --- | --- | --- | --- |
-| 前端 | Jinja2 + 原生 JS + 手写 CSS | 3.1 / — | 零构建，clone 即看；换 Vue 只替换 templates/static |
+| 前端 | Vue 3 + TypeScript + Vite + Pinia + Element Plus | 3.5 / — | 管理后台交互重，组件化 + vitest；PDF.js 自托管 |
 | HTTP | FastAPI / Uvicorn | ≥0.110 / — | 自动 OpenAPI、Pydantic 校验、SSE 易扩展 |
 | 应用 | SQLAlchemy 2.0（同步）/ Alembic | ≥2.0.30 / ≥1.13 | 同步栈让 Celery/脚本/接口同一套 Session，少一层心智 |
 | 校验 | Pydantic v2 | ≥2.6 | 结构化输出强约束（claim 必须带 evidence） |
@@ -79,7 +79,7 @@
 | --- | --- | --- |
 | 扫描件页数上限 | 超过 20 页拒绝自动 OCR，提示拆分 | 大文件成本/延迟线性增长；需要时改 `OCR_MAX_PAGES` |
 | 检索指标是同源上限 | Recall@5 = 1.0 是「同源语料内」 | 真实跨文档会掉；外部版式 15/15（含 2 份扫描件 OCR）才是鲁棒性证据 |
-| 登录是演示身份 | `X-User-Email` 头 + 演示账号；三角色矩阵与 org 隔离已接 | 头可伪造；接 SSO/OAuth 是 P1 |
-| 异步只有开关 | `TASK_MODE=celery` 未实现 worker | 目前 inline 同步；压测/多实例前要补 |
+| 登录是本地账号 + 可选 OIDC | scrypt 密码 + HttpOnly Cookie + OIDC Discovery/PKCE/JWKS；demo 模式仅供测试 | 未接真实 IdP；SAML/自动角色映射未做；CSRF 依赖 SameSite=Lax |
+| 异步已接、非默认 | `TASK_MODE=celery` + Redis + `--pool=solo` worker 已实现 | 默认仍 inline；完整真实上传→worker→extracted 仅 eager 覆盖，多 worker/丢消息未压测 |
 | 向量库未实跑 | SQLite 下 Python 余弦 | 迁移里有 vector + HNSW，需要真 PG 才生效 |
 | 多租户基础已具备 | org 隔离 + 三角色；无机构/用户 CRUD 与真实登录 | 等保/HIS 仍需前置合规建设 |

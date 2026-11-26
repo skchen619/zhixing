@@ -1,10 +1,10 @@
 """指南跨机构同名同版本：必须是两份独立指南，不能复用/串写别家分片。"""
 from __future__ import annotations
 
+from factories import make_guideline, make_org
 from sqlalchemy import select
 
 from app.models.kb import GuidelineChunk
-from factories import make_guideline, make_org
 
 
 def test_two_orgs_can_import_same_title_and_version(db, org_id):

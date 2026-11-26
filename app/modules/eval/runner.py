@@ -443,10 +443,10 @@ def _ensure_guidelines(db: Session, dataset_dir: Path, org_id: str | None,
         text = path.read_text(encoding="utf-8")
         try:
             try:
-                guideline = ingest(db, org_id=org_id, title=title, publisher="知衡评测",
+                guideline = ingest(db, org_id=org_id, title=title, publisher="智行评测",
                                    version="eval-v1", text=text)
             except TypeError:  # 兼容不接收 org_id 的实现
-                guideline = ingest(db, title=title, publisher="知衡评测", version="eval-v1", text=text)
+                guideline = ingest(db, title=title, publisher="智行评测", version="eval-v1", text=text)
             db.commit()
             guideline_ids.append(getattr(guideline, "id", "") or "")
             notes.append(f"已入库评测指南语料：{path.name}")
@@ -496,7 +496,6 @@ def run_eval(db: Session, *, dataset_dir: Path, limit: int | None = None,
     db.commit()
     db.refresh(run)
 
-    started_at = run.created_at
     rows: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     case_errors = 0
@@ -531,7 +530,6 @@ def run_eval(db: Session, *, dataset_dir: Path, limit: int | None = None,
 
     trace_baseline = int(db.scalar(select(_func.count()).select_from(_AiTrace)) or 0)
 
-    plan_cache: dict[str, Any] = {}
     try:
         for case in cases:
             case_id = str(case.get("case_id") or "")
@@ -606,7 +604,7 @@ def run_eval(db: Session, *, dataset_dir: Path, limit: int | None = None,
     ]
     report_path = output_dir / "report.md"
     write_report(summary["by_metric"], report_path,
-                 title=f"知衡评测报告 · {name}",
+                 title=f"智行评测报告 · {name}",
                  extra_notes=extra_notes)
 
     return {

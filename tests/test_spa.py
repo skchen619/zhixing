@@ -49,12 +49,19 @@ def test_api_not_swallowed(client):
     assert unknown.status_code == 404, "API 未知路径必须 404，不能返回前端 index.html"
 
 
+def test_spa_index_is_not_cached(client):
+    """新构建的 index.html 不能被浏览器旧缓存挡住。"""
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
+
+
 def test_reserved_paths_keep_working(client):
     assert client.get("/health").json()["status"] == "ok"
     assert client.get("/health/deps").status_code == 200
     assert client.get("/docs").status_code == 200
-    legacy = client.get("/legacy/reports")
-    assert legacy.status_code == 200 and "知衡" in legacy.text
+    # 旧版 /legacy 已删除；保留前缀下未知路径不能掉进 SPA 200
+    assert client.get("/legacy/reports").status_code == 404
 
 
 def test_missing_build_returns_actionable_hint(client, monkeypatch, tmp_path: Path):
@@ -63,18 +70,3 @@ def test_missing_build_returns_actionable_hint(client, monkeypatch, tmp_path: Pa
     response = client.get("/")
     assert response.status_code == 503
     assert "npm run build" in response.json()["detail"]
-
-
-def test_no_build_redirects_known_pages_to_legacy(client, monkeypatch, tmp_path: Path):
-    """没构建前端时，旧 SSR 页面里的 /reports 链接不能变成 503 死胡同：应 302 到 /legacy 对应页。"""
-    monkeypatch.setattr(app_main, "WEB_DIST", tmp_path / "not-built")
-    for page in ("/reports", "/plans", "/search", "/guidelines"):
-        response = client.get(page, follow_redirects=False)
-        assert response.status_code in (302, 307), f"{page} 应重定向到 legacy，而不是 {response.status_code}"
-        assert response.headers["location"].endswith(f"/legacy{page}")
-
-
-def test_legacy_without_slash_redirects(client):
-    response = client.get("/legacy", follow_redirects=False)
-    assert response.status_code in (301, 302, 307)
-    assert response.headers["location"].endswith("/legacy/")

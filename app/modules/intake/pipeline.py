@@ -19,8 +19,8 @@ from app.core.audit import log_audit
 from app.core.config import settings
 from app.core.errors import AppError, ErrorCode
 from app.core.jobs import ensure_stages, run_stages
-from app.core.trace import record_trace
 from app.core.storage import get_storage
+from app.core.trace import record_trace
 from app.llm.base import LLMResult
 from app.models.domain import Customer
 from app.models.intake import (

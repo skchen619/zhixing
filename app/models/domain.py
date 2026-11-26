@@ -32,6 +32,10 @@ class User(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(sa.String(60), nullable=False)
     role: Mapped[str] = mapped_column(sa.String(30), nullable=False, default="consultant")
     is_active: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=True)
+    # scrypt 编码串；null = 老数据/纯演示账号，bootstrap 会补
+    password_hash: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    # 会话代际：退出登录/改密时 +1，旧 token 立即失效
+    session_epoch: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0)
 
     __table_args__ = (sa.UniqueConstraint("org_id", "email", name="uq_user_org_email"),)
 

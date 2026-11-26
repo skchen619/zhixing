@@ -26,6 +26,7 @@ class ErrorCode:
     INVALID_STATE = "INVALID_STATE"
     VALIDATION_FAILED = "VALIDATION_FAILED"
     PERMISSION_DENIED = "PERMISSION_DENIED"  # 角色不足 / 账号停用（403）
+    UNAUTHORIZED = "UNAUTHORIZED"            # 未登录/会话无效（401）
     RATE_LIMITED = "RATE_LIMITED"            # 频率超限（429，带 Retry-After）
     # 抽取
     PARSE_FAILED = "PARSE_FAILED"
