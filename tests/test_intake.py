@@ -14,10 +14,10 @@ import uuid
 
 import pytest
 from fastapi import HTTPException
-from fonts import cjk_font_path
 from sqlalchemy import func, select
 
 from app.core.errors import ErrorCode
+from app.core.fonts import cjk_font_path
 from app.models.base import utcnow
 from app.models.domain import Customer, Org
 from app.models.intake import REV_CONFIRMED, REV_EFFECTIVE, ExamReport, ExamRevision, MetricValue

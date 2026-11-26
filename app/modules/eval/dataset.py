@@ -20,12 +20,13 @@ import random
 from pathlib import Path
 from typing import Any
 
+from app.core.fonts import cjk_font_path
+
 # 生成时间是唯一非确定字段；单独放在 meta.json，labels.jsonl 里不写时间戳，
 # 这样同 seed 两次生成的金标准可以逐字节对比（测试里就是这么验可复跑性的）。
 GENERATOR_VERSION = "eval-gen-v1"
 
-# 系统字体：SimHei 才含完整中文字形；fpdf2 内置字体只有 Latin-1。
-FONT_PATH = "C:/Windows/Fonts/simhei.ttf"
+# 中文字体：fpdf2 内置字体只有 Latin-1，生成报告时必须挂 CJK 字体。
 
 # 指标目录：**code / name_cn / 参考区间与 app/core/seed.py 的指标字典逐字段对齐**。
 # 为什么必须对齐：intake 抽取器是按 metric_dict 把「中文名」映射成 metric_code 的，
@@ -301,7 +302,7 @@ def _write_report_pdf(path: Path, report: dict[str, Any]) -> None:
     pdf = FPDF(unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
-    pdf.add_font("simhei", "", FONT_PATH)  # 中文字体：内置字体没有 CJK 字形
+    pdf.add_font("simhei", "", cjk_font_path())  # 中文字体：内置字体没有 CJK 字形
     pdf.set_font("simhei", size=16)
     pdf.cell(0, 10, "健康体检报告", align="C", new_x="LMARGIN", new_y="NEXT")
 

@@ -11,12 +11,12 @@ import io
 import uuid
 
 import pytest
-from fonts import cjk_font_path
 from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.errors import ErrorCode
+from app.core.fonts import cjk_font_path
 from app.modules.intake.pdf import extract_pages
 
 

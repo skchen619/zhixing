@@ -74,7 +74,7 @@ jobs:
 
       - name: Install CJK font for PDF fixtures
         timeout-minutes: 5
-        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+        run: sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
 
       - name: Install Playwright browser
         working-directory: web
