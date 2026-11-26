@@ -73,9 +73,8 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
 
       - name: Install CJK font for PDF fixtures
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y fonts-noto-cjk
+        timeout-minutes: 5
+        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
 
       - name: Install Playwright browser
         working-directory: web
