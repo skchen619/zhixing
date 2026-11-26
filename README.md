@@ -87,7 +87,7 @@
 ### 本地运行
 
 ```bash
-git clone <repo-url> zhixing
+git clone https://github.com/skchen619/zhixing.git zhixing
 cd zhixing
 
 # 后端：默认 fake 模型，离线、确定性、零成本
@@ -103,7 +103,7 @@ npm --prefix web run build
 python -m uvicorn app.main:app --reload --port 8000
 ```
 
-> 把 `<repo-url>` 替换成仓库实际地址。首次启动会自动建表并写入演示账号、示例指南。默认使用 SQLite，数据在 `var/dev.db`。
+> 首次启动会自动建表并写入演示账号、示例指南。默认使用 SQLite，数据在 `var/dev.db`。
 
 打开：
 
