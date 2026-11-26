@@ -361,7 +361,8 @@ code {
   .review-pane { position: static; height: auto; }
   .review-pane-card { height: auto; max-height: none; }
   .review-body { height: auto; max-height: none; overflow: visible; padding-right: 0; }
-  .pdf-stage { max-height: 60vh; }
+  /* 窄屏只保留页面滚动；PDF 区再限高会出现第二根纵向滚动条 */
+  .pdf-stage { max-height: none; }
 }
 /* ---------- 打卡进度 + 复评趋势 ---------- */
 .progress-track {

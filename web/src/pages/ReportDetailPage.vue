@@ -84,10 +84,15 @@ const duplicateNotice = computed(() => route.query.duplicate === '1')
 const originalUrl = computed(() => `/api/v1/intake/reports/${reportId}/original`)
 const viewerVisible = ref(false)
 const viewerRef = ref<InstanceType<typeof PdfViewer> | null>(null)
+const viewerPanel = ref<HTMLElement | null>(null)
 
 async function openOriginal(pageNo = 1, quote?: string) {
   viewerVisible.value = true
   await nextTick()
+  // 窄屏是单栏布局，PDF 在指标表上方；从表格里点「第 N 页」时要把原件区滚回视口
+  if (window.matchMedia?.('(max-width: 1180px)')?.matches) {
+    viewerPanel.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  }
   await viewerRef.value?.goToPage(pageNo, quote)
 }
 const isEffective = computed(
@@ -264,7 +269,7 @@ async function generatePlan() {
     <template v-else-if="detail">
       <div v-if="pollError" class="alert info">{{ pollError }}</div>
       <div class="review-layout">
-        <aside class="review-pane">
+        <aside ref="viewerPanel" class="review-pane">
           <div class="panel review-pane-card">
             <div class="panel-title">原件</div>
             <button v-if="!viewerVisible" class="btn primary" @click="openOriginal(1)">查看原件</button>
@@ -286,6 +291,14 @@ async function generatePlan() {
         <div class="page-head-actions">
           <span class="tag" :class="`tag-${detail.report.status}`">{{ reportStatusText(detail.report.status) }}</span>
           <a class="btn" href="/reports">返回列表</a>
+        </div>
+      </div>
+
+      <div v-if="duplicateNotice" class="alert info" data-role="duplicate-banner">
+        <strong>这份文件此前已上传过（内容完全相同）</strong>
+        <div class="small">
+          幂等命中后打开的是当时那份报告（旧的解析规则可能少抽基础信息）。
+          若升级过抽取规则，可点「按当前规则重新解析」重跑；在「确认基础信息」之前重跑不会影响已核对内容。
         </div>
       </div>
 
@@ -322,14 +335,6 @@ async function generatePlan() {
         <strong>本报告包含 OCR 识别内容</strong>
         <span class="tag tag-extracted" style="margin-left: 8px">OCR 识别 {{ ocrPages }} 页</span>
         <div class="small muted">OCR 文字可能错行/误识，核对指标时请以原件为准；每项指标都带原文引文。</div>
-      </div>
-
-      <div v-if="duplicateNotice" class="alert info">
-        <strong>这份文件此前已上传过（内容完全相同）</strong>
-        <div class="small">
-          幂等命中后打开的是当时那份报告（旧的解析规则可能少抽基础信息）。
-          若升级过抽取规则，可点「按当前规则重新解析」重跑；在「确认基础信息」之前重跑不会影响已核对内容。
-        </div>
       </div>
 
       <div v-if="isFailed" class="alert danger">
