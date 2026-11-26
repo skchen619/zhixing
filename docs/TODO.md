@@ -53,9 +53,9 @@
 - [x] 拆分 `intake/service.py`：facade + common/reads/lifecycle/review/dashboard（2026-11-25，276 pytest 回归）
 
 - [x] CI（GitHub Actions）：`.github/workflows/ci.yml` 跑 ruff + pytest/coverage + vitest + build + Playwright E2E + compileall；独立 docker job 做 build/run/health（不跑 npm audit，镜像 advisories 不可用）
-- [x] Ruff（E4/E7/E9/F/I）+ CI 静态检查；覆盖率 84.92%，门槛 80%
+- [x] Ruff（E4/E7/E9/F/I）+ CI 静态检查；覆盖率 84.93%，门槛 80%
 - [ ] 前端 ESLint（本次只做 Python；单独 feature）
-- [ ] 覆盖率继续提升（当前 84.92%，优先补 OCR/异常分支）
+- [ ] 覆盖率继续提升（当前 84.93%，优先补 OCR/异常分支）
 - [ ] 并发打卡测试（SQLite 线程不稳定，换 PG 后补）
 
 ## 5. 已知遗留风险（代码/产品都有记录）

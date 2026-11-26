@@ -13,7 +13,7 @@
 | 打卡与复评 | 每日打卡、依从率、指标趋势、两次生效修订对比、复评读取审计 | 客户端分享 / 随访提醒 |
 | 评测与可观测（5 块） | 合成评测集（7 类难例）、四层指标、端到端引用率、外部版式巡检、成本延迟报表、ai_trace、审计日志、CI 回归门禁 | 消融实验落成表 |
 | 管理后台（Vue 3 SPA，7 页） | 工作台、报告列表/上传/删除、报告核对（三闸门）、检索调试台、方案详情（签发/退回）、指南库、登录页；**本地登录 + 可选 OIDC SSO + 三角色显隐** | 列表分页与搜索、SAML |
-| 工程与交付 | Alembic 22 表迁移（PG 分支含 HNSW）、SQLite 零依赖、Compose、多阶段 Dockerfile、301 pytest + 113 vitest + E2E + 84.92% coverage、真模型预检 + OCR 预检（check_ocr.py）、阈值定标、原件/打卡/复评限流、复评读取审计、docs 开关与 health token、Celery 异步解析 | 等保/HIS、真实 IdP 联调 |
+| 工程与交付 | Alembic 22 表迁移（PG 分支含 HNSW）、SQLite 零依赖、Compose、多阶段 Dockerfile、301 pytest + 113 vitest + E2E + 84.93% coverage、真模型预检 + OCR 预检（check_ocr.py）、阈值定标、原件/打卡/复评限流、复评读取审计、docs 开关与 health token、Celery 异步解析 | 等保/HIS、真实 IdP 联调 |
 
 ## 二、业务流程图
 

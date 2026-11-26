@@ -208,7 +208,7 @@ npm run dev            # 开发：5173，/api 代理到 8000
 
 - **Ruff**：只开 `E4/E7/E9/F/I`（import/未定义/未使用/排序），`ruff check app tests scripts` 0 错误；
   B/UP/RUF 等风格规则另立 feature，不做全仓 `ruff format`。
-- **覆盖率**：pytest-cov 只统计 `app/`，当前 **84.92%**，`pyproject.toml` 门槛 **80%**（约 4.9 点缓冲）。
+- **覆盖率**：pytest-cov 只统计 `app/`，当前 **84.93%**，`pyproject.toml` 门槛 **80%**（约 4.9 点缓冲）。
 - **CI**：`.github/workflows/ci.yml` 增加 `ruff check` 与
   `pytest --cov=app --cov-report=term-missing`（阈值由 pyproject 的 `fail_under=80` 统一控制）；本地命令与 CI 一致。
 - 清理了 182 条 lint：176 条自动修（F401/I001），5 条 F841、1 条 E402 手工修。

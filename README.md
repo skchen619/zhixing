@@ -8,7 +8,7 @@
 [![Vue](https://img.shields.io/badge/Vue-3-42B883?logo=vuedotjs&logoColor=white)](web/package.json)
 ![Version](https://img.shields.io/badge/version-v0.11.0--oidc-6f42c1)
 [![Tests](https://img.shields.io/badge/tests-301%20pytest%20%7C%20113%20vitest-brightgreen)](tests)
-[![Coverage](https://img.shields.io/badge/coverage-84.92%25-green)](pyproject.toml)
+[![Coverage](https://img.shields.io/badge/coverage-84.93%25-green)](pyproject.toml)
 [![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -328,20 +328,20 @@ npm --prefix web run test:e2e
 python scripts/smoke_e2e.py
 ```
 
-当前基线（2026-11-26，`v0.11.0-oidc`）：
+当前基线（2026-11-26，`main`）：
 
 | 检查 | 结果 |
 | --- | --- |
-| `pytest` | **301 passed**，覆盖率 **84.92%**（门槛 80%） |
+| `pytest` | **301 passed**，覆盖率 **84.93%**（门槛 80%） |
 | `vitest` | **113 passed** |
 | Playwright E2E | **5 passed**（登录守卫 / 路由 / 上传 PDF.js / 审核登录） |
 | `npm run build` + `compileall` | 通过 |
 | Docker | build / run / health / 容器内 E2E 登录流程通过 |
 
 - 默认 `fake` 模型、本地存储、SQLite 临时库；CI 不连真实模型 / Redis / MinIO。
-- `.github/workflows/ci.yml`：`.[dev,queue]` → `ruff` → `npm ci` → `vitest` → `vue-tsc + vite build` → Playwright E2E → `pytest --cov` → `compileall`；独立 `docker` job 做镜像 build / run / health。
+- `.github/workflows/ci.yml`：`.[dev,queue,oidc]` → `ruff` → `npm ci` → `vitest` → `vue-tsc + vite build` → 安装 CJK 字体 → Playwright E2E → `pytest --cov` → `compileall`；独立 `docker` job 做镜像 build / run / health。
 - E2E 默认使用 8100 端口和独立 `var/e2e.db`，不会碰开发库。本机没有 Playwright 浏览器时可用 `PLAYWRIGHT_CHANNEL=chrome npm --prefix web run test:e2e`；Python 不在 PATH 时用 `E2E_PYTHON=/path/to/python`。
-- 仓库自带 CI 配置；首次 push 后可在 GitHub Actions 查看运行记录。
+- GitHub Actions 已配置并在 `main` 上运行；CI 与 Docker 两个 job 均通过。
 
 ## 项目结构
 
