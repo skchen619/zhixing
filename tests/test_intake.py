@@ -14,6 +14,7 @@ import uuid
 
 import pytest
 from fastapi import HTTPException
+from fonts import cjk_font_path
 from sqlalchemy import func, select
 
 from app.core.errors import ErrorCode
@@ -23,8 +24,6 @@ from app.models.intake import REV_CONFIRMED, REV_EFFECTIVE, ExamReport, ExamRevi
 from app.models.ops import Job
 from app.modules.intake import service
 from app.modules.intake.extractor import extract_from_text
-
-FONT_PATH = "C:/Windows/Fonts/simhei.ttf"
 
 # 典型体检报告文本：故意混入「08 空腹血糖」序号前缀、箭头符号、无单位的 BMI 等真实噪声
 REPORT_TEXT = """康衡合成测试体检中心 健康体检报告
@@ -46,7 +45,7 @@ def _render_pdf(text: str) -> bytes:
 
     pdf = FPDF(unit="mm", format="A4")
     pdf.add_page()
-    pdf.add_font("simhei", "", FONT_PATH)
+    pdf.add_font("simhei", "", cjk_font_path())
     for index, line in enumerate(text.strip().splitlines()):
         pdf.set_font("simhei", size=14 if index == 0 else 10)
         pdf.cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")

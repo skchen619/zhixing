@@ -96,12 +96,12 @@ def open_original(db: Session, report_id: str, *, org_id: str,
     return data, f"{report.id}.pdf"
 
 def list_reports(db: Session, *, org_id: str, status: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
-    """报告列表（按创建时间倒序）。给 Vue 表格用，避免前端逐条打详情。"""
+    """报告列表（按收到时间倒序）。给 Vue 表格用，避免前端逐条打详情。"""
     stmt = (
         select(ExamReport, Customer)
         .join(Customer, Customer.id == ExamReport.customer_id)
         .where(ExamReport.org_id == org_id)
-        .order_by(ExamReport.created_at.desc())
+        .order_by(ExamReport.received_at.desc(), ExamReport.created_at.desc())
         .limit(limit)
     )
     if status:

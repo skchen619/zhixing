@@ -11,14 +11,13 @@ import io
 import uuid
 
 import pytest
+from fonts import cjk_font_path
 from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.errors import ErrorCode
 from app.modules.intake.pdf import extract_pages
-
-FONT_PATH = "C:/Windows/Fonts/msyh.ttc"
 
 
 def unique_text() -> str:
@@ -42,7 +41,7 @@ def report_png(text: str) -> bytes:
     height = 80 + 40 * len(lines)
     image = Image.new("RGB", (1240, height), "white")
     draw = ImageDraw.Draw(image)
-    font = ImageFont.truetype(FONT_PATH, 28)
+    font = ImageFont.truetype(cjk_font_path(), 28)
     for index, line in enumerate(lines):
         draw.text((24, 20 + index * 40), line, font=font, fill="black")
     buffer = io.BytesIO()
@@ -83,7 +82,7 @@ def text_pdf(text: str = REPORT_TEXT) -> bytes:
 
     pdf = FPDF(unit="mm", format="A4")
     pdf.add_page()
-    pdf.add_font("simhei", "", FONT_PATH)
+    pdf.add_font("simhei", "", cjk_font_path())
     for index, line in enumerate(text.strip().splitlines()):
         pdf.set_font("simhei", size=14 if index == 0 else 10)
         pdf.cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
