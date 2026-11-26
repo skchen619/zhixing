@@ -70,7 +70,7 @@ async function onLogout() {
       </el-menu>
 
       <div class="shell-side-foot">
-        <div class="side-status"><span class="status-dot" />v0.10 · 本地演示</div>
+        <div class="side-status"><span class="status-dot" />v0.11.0</div>
         <a href="/docs" target="_blank" rel="noopener">API 文档</a>
       </div>
     </el-aside>

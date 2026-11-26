@@ -1,6 +1,6 @@
 # 交接摘要（HANDOVER）
 
-> 一页纸版本：给未来的自己 / 面试官 / 接手的人。当前交付点见 `git tag`（最新 `v0.11.0-oidc`：本地登录、OIDC、Docker、E2E、质量门禁与前端收口）。
+> 一页纸版本：给未来的自己 / 接手的人。当前交付点见 `git tag`（最新 `v0.11.0-oidc`：本地登录、OIDC、Docker、E2E、质量门禁与前端收口）。
 > 更细的文档：`README.md`（能力与用法）、`docs/CONTRACTS.md`（模块契约）、
 > `docs/EVAL.md`（指标口径与天花板）、`docs/PRODUCT_MAP.md`（能力地图）。
 
@@ -62,11 +62,11 @@ uvicorn app.main:app --reload --port 8000
 2. rawtext 里是明文 PII，没有保留期/加密策略；
 3. OCR 文本进 extractor prompt 的间接提示词注入面（现有 quote 校验 + 人工门禁限制危害）；
 4. ~~`pyproject.toml` 有 `[tool.ruff]` 配置但 dev 依赖里没有 ruff~~（已由 §十七 质量门禁修掉）；
-5. 产品图 docx（`output/智行-产品功能图与流程图.docx`）停留在 OCR 接入之前（写着「扫描件 P1」「59 tests」），仓库里的 `docs/PRODUCT_MAP.md` 才是最新的。
+5. 旧产品图 docx（未入库）已废弃，能力与流程以 `docs/PRODUCT_MAP.md` 为准。
 
 ## 七、P1（按优先级）
 
-打卡/复评闭环 → MinIO 存储 → 多租户与权限矩阵（已完成） → Celery 异步化（已完成） → CI 回归门禁（已完成） → SSO/OAuth。
+打卡/复评闭环 → MinIO 存储 → 多租户与权限矩阵 → Celery 异步化 → CI 回归门禁 → 本地登录 / OIDC（均已完成）；当前剩余 P1：真实 IdP 联调、真实 MinIO 冒烟。
 
 ## 八、前端（Vue 3 SPA）速查
 
@@ -74,7 +74,7 @@ uvicorn app.main:app --reload --port 8000
 cd web
 npm install            # 首次
 npm run build          # 产出 web/dist；FastAPI 自动托管 / 与 /assets（构建产物不入库）
-npm test               # vitest（112 例）
+npm test               # vitest（113 例）
 npm run dev            # 开发：5173，/api 代理到 8000
 ```
 
@@ -83,10 +83,11 @@ npm run dev            # 开发：5173，/api 代理到 8000
 
 ### 前端改版的已知遗留
 
-1. 上传「重复文件」提示会随跳转消失（应改成 `?duplicate=1` 在详情页展示横幅）；
-2. 列表接口一次拉 200 条、无分页（报告数 >500 前补）；
-3. 没有 Playwright E2E，交互靠 vitest + 人工验收；
-4. 安全复查遗留：demo 模式仍可伪造 `X-User-Email`（默认关闭）、devDependencies advisory、CSP `style-src 'unsafe-inline'`；
+> 已修复（2026-11-26）：上传重复文件提示会随跳转消失；窄屏核对页 PDF 区双滚动条与联动后不回原件区。
+
+1. 列表接口一次拉 200 条、无分页（报告数 >500 前补）；
+2. Playwright E2E 是 5 条冒烟（登录守卫 / 四路由 / 上传 PDF.js / 审核身份），不等于完整交互回归；
+3. 安全复查遗留：demo 模式仍可伪造 `X-User-Email`（默认关闭）、devDependencies advisory、CSP `style-src 'unsafe-inline'`；
    `/docs`/`/health` 暴露、存量接口 org 过滤已分别在 v0.9/v0.7 收口。
 ## 九、核对页原件查看（PDF.js 双栏）
 
@@ -171,7 +172,7 @@ npm run dev            # 开发：5173，/api 代理到 8000
 - `/health` 公开；`/health/deps`、`/health/workers` 在 `HEALTH_TOKEN` 非空时必须带 `X-Health-Token`
   （至少 16 字符，1–15 字符启动失败；去空白、按 bytes 做 `secrets.compare_digest`），为空时只允许 loopback/testclient/testserver。
 - 反向代理下 `request.client.host` 是代理 IP，必须配 `HEALTH_TOKEN`；不信任 `X-Forwarded-For`。
-- 未做：审计查询页/去重/保留期、docs 登录、SSO。
+- 未做：审计查询页/去重/保留期、docs 登录、真实 IdP 联调。
 
 ## 十五、Celery 异步解析（v0.10）
 

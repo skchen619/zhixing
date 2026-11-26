@@ -2,7 +2,7 @@
 
 > 更新：2026-11-26 OIDC 收尾。当前基线 `v0.11.0-oidc`，测试 **pytest 301 / vitest 113 / build 通过**。
 > 各阶段细节见 `docs/HANDOVER.md` 与 `.devflow/reviews/`。
-> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6) → multi-tenant-rbac(V0.7) → api-rate-limit(V0.8) → review-audit-ops-auth(V0.9) → celery-async(V0.10)
+> 已完成的 feature：ocr-intake(V0.2) → vue-spa(V0.3) → original-pdf-review(V0.4) → checkin-review(V0.5) → minio-storage(V0.6) → multi-tenant-rbac(V0.7) → api-rate-limit(V0.8) → review-audit-ops-auth(V0.9) → celery-async(V0.10) → local-auth → oidc-sso(V0.11)
 
 ## 0. 已收尾：minio-storage（v0.6.0-storage）
 
@@ -28,7 +28,7 @@
 
 ## 2. P2 前端打磨（小项）
 
-- [ ] 窄屏（<1180px）复评/核对联动后 `scrollIntoView`；`.review-pane-card` 双滚动条
+- [x] 窄屏（<1180px）只保留页面滚动；PDF 区不再套第二根滚动条，联动后滚回原件区（2026-11-26）
 - [ ] 指标行无 `page_no` 时提示「本行无页码，请整页比对」
 - [ ] 旋转页（rotate=90/270）PDF 高亮坐标
 - [ ] PDF.js 错误信息做错误码映射（不透出内部细节）
@@ -46,7 +46,7 @@
 - [x] 产品功能图 docx 已不在仓库（`output/` 未入库）；需要交付时再按 README/PRODUCT_MAP 重新生成
 - [x] PRD/README/HANDOVER/PRODUCT_MAP 的测试数与能力已同步到 301/113（OIDC 收尾）
 - [ ] 无 git remote → PR 需要远程地址；分支/提交已按 feature 拆分好
-- [ ] 演示脚本 + 面试高频追问（3 分钟演示路径、10 个问题）——还没写
+- [x] 演示脚本 + 常见追问（3 分钟演示路径、10 个问题）——已写入 `docs/DEMO.md`
 
 ## 4. 质量基建
 
@@ -63,7 +63,7 @@
 | 类别 | 项 | 出处 |
 | --- | --- | --- |
 | 安全债 | 真实 IdP 未联调；demo 模式仍可伪造头（默认关闭） | 安全报告 H5 |
-| 认证 | 本地登录未做 MFA/找回密码/服务端 session 吊销/完整 CSRF token | local-auth PRD |
+| 认证 | 本地登录未做 MFA/找回密码/集中式 session 表/完整 CSRF token；OIDC 未按 `(iss, sub)` 绑定 | local-auth / OIDC PRD |
 | 数据 | 同人客户历史未合并；合成 PDF 无生日时按姓名合并（演示便利） | 打卡安全报告 H3/H5 |
 | 前端 | E2E 5 个冒烟；PDF.js worker 1.27MB；分页缺失 | vue-spa / original-pdf-review 审查报告 |
 | 运维 | 原件整块读内存（≤20MB）；无备份策略；`downgrade 0001` 会删打卡数据 | HANDOVER / 安全报告 |
@@ -76,5 +76,5 @@
    - `python`：`C:\Users\86159\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`
    - `PYTHONPATH`：`C:\Users\86159\Documents\deepseek-harness\default-workspace\.pylibs`
    - 前端：`cd web && npm test && npm run build`（Node/npm 已装在 D 盘；无 pnpm）
-4. 建议第一步：Celery 异步化，或先做真实 MinIO 冒烟（需要装 boto3 + 起 MinIO）
+4. 建议第一步：真实 MinIO 冒烟或真实 IdP 联调；前端打磨按实际演示需要排
 5. 不要并行做两件跨模块的事；新 feature 按 `/dev` 走 PRD → 计划确认 → TDD → review → security → tag
