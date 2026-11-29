@@ -18,6 +18,9 @@ Thumbs.db
 pip-build-*/
 pip-*/
 
+# 内部开发流程产物：PRD / 计划 / 审查记录，仅保留在本地
+.devflow/
+
 # 前端（Vue 3 SPA）：依赖与构建产物都不入库；package-lock.json 入库保证可复现
 web/node_modules/
 web/dist/
