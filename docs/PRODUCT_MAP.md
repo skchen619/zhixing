@@ -3,6 +3,8 @@
 > 这份文档回答三个问题：**现在产品有什么能力**、**业务怎么跑**、**用什么技术栈**。
 > 所有「已实现」项都在仓库里能跑到；标 **P1** 的是明确没做的，写在文档里比藏起来更安全。
 
+![图 1 产品能力地图](diagrams/fig1-capability.png)
+
 ## 一、能力地图速览
 
 | 模块 | 已实现 | 待完善 / P1 |
@@ -16,6 +18,8 @@
 | 工程与交付 | Alembic 22 表迁移（PG 分支含 HNSW）、SQLite 零依赖、Compose、多阶段 Dockerfile、301 pytest + 113 vitest + E2E + 84.93% coverage、真模型预检 + OCR 预检（check_ocr.py）、阈值定标、原件/打卡/复评限流、复评读取审计、docs 开关与 health token、Celery 异步解析 | 等保/HIS、真实 IdP 联调 |
 
 ## 二、业务流程图
+
+![图 2 端到端业务流程](diagrams/fig2-flow.png)
 
 四个门禁的位置与状态词（页面原文）：
 
