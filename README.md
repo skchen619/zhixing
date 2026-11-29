@@ -361,7 +361,7 @@ web/           Vue 3 SPA + vitest + Playwright + dist（不入库）
 alembic/       迁移
 scripts/       引导 / 造数据 / 评测 / 预检 / E2E 冒烟
 tests/         pytest
-docs/          契约 / 评测口径 / 产品图 / 交接 / 演示脚本
+docs/          契约 / 评测口径 / 产品图 / 交接
 .github/       CI
 ```
 
@@ -390,7 +390,6 @@ docs/          契约 / 评测口径 / 产品图 / 交接 / 演示脚本
 - [模块契约](./docs/CONTRACTS.md)
 - [评测口径](./docs/EVAL.md)
 - [交接摘要](./docs/HANDOVER.md)
-- [三分钟演示脚本](./docs/DEMO.md)
 - [待办 / 已知风险](./docs/TODO.md)
 
 ## License

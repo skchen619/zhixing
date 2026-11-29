@@ -46,7 +46,7 @@
 - [x] 产品功能图 docx 已不在仓库（`output/` 未入库）；需要交付时再按 README/PRODUCT_MAP 重新生成
 - [x] PRD/README/HANDOVER/PRODUCT_MAP 的测试数与能力已同步到 301/113（OIDC 收尾）
 - [ ] 无 git remote → PR 需要远程地址；分支/提交已按 feature 拆分好
-- [x] 演示脚本 + 常见追问（3 分钟演示路径、10 个问题）——已写入 `docs/DEMO.md`
+- [x] 演示脚本 + 常见追问（3 分钟演示路径、10 个问题）
 
 ## 4. 质量基建
 
